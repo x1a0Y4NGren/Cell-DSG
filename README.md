@@ -222,7 +222,13 @@ Cell-DSG builds on the MIT-licensed Rutgers Dynamic Segment Graph implementation
 
 ## Citation
 
-The repository metadata identifies **Chengde Yang** as the software author. Use GitHub's citation export after publication; the public repository URL and formal paper citation can be added once they are confirmed. No DOI, page range, release date, or repository URL is asserted here.
+The source code and reproducibility artifact are publicly available at:
+
+https://github.com/x1a0Y4NGren/Cell-DSG
+
+The repository metadata identifies **Chengde Yang** as the software author.
+A formal paper citation will be added after publication. For reproducibility,
+please cite the release or exact commit used in an experiment.
 
 ## License
 

@@ -4,6 +4,7 @@ title: "Cell-DSG: Incremental Multi-Attribute Range-Filtered Approximate Nearest
 type: software
 version: 0.1.0
 authors:
-  - family-names: "TO_BE_FILLED"
-    given-names: "TO_BE_FILLED"
-
+  - family-names: Yang
+    given-names: Chengde
+    affiliation: "Zhejiang University of Science and Technology"
+license: MIT

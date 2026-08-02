@@ -222,9 +222,8 @@ Cell-DSG builds on the MIT-licensed Rutgers Dynamic Segment Graph implementation
 
 ## Citation
 
-`CITATION.cff` contains explicit author placeholders. Replace them with the confirmed author list after the paper metadata is finalized. The public repository URL and formal paper citation must also be added after release; no DOI, page range, release date, or repository URL is fabricated here.
+The repository metadata identifies **Chengde Yang** as the software author. Use GitHub's citation export after publication; the public repository URL and formal paper citation can be added once they are confirmed. No DOI, page range, release date, or repository URL is asserted here.
 
 ## License
 
 Project and Dynamic Segment Graph-derived code is distributed under the root [MIT license](LICENSE). The embedded hnswlib-derived component remains under its [Apache License 2.0](third_party/hnswlib/LICENSE).
-

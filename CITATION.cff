@@ -3,8 +3,11 @@ message: "Please cite the Cell-DSG paper and this software artifact."
 title: "Cell-DSG: Incremental Multi-Attribute Range-Filtered Approximate Nearest Neighbor Search"
 type: software
 version: 0.1.0
+
 authors:
   - family-names: Yang
     given-names: Chengde
     affiliation: "Zhejiang University of Science and Technology"
+
+repository-code: "https://github.com/x1a0Y4NGren/Cell-DSG"
 license: MIT

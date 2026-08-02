@@ -1,0 +1,14 @@
+* text=auto
+* whitespace=-blank-at-eof
+
+# Preserve imported upstream formatting while keeping whitespace checks useful
+# for the rest of this independently published artifact.
+include/dsg.h whitespace=-trailing-space,-blank-at-eof
+include/utils/data_wrapper.h whitespace=-trailing-space,-blank-at-eof
+src/dsg.cc whitespace=-trailing-space,-blank-at-eof
+third_party/hnswlib/** whitespace=-trailing-space,-blank-at-eof
+*.sh text eol=lf
+*.py text eol=lf
+*.cc text eol=lf
+*.h text eol=lf
+*.md text eol=lf

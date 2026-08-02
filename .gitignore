@@ -1,0 +1,60 @@
+# CMake and compiled artifacts
+/build*/
+/cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+Makefile
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local data, ground truth, indexes, and experiment output
+/data/
+/groundtruth/
+/index/
+/indexes/
+/results/
+/logs/
+/tmp/
+*.dsg
+cell_*.dsg
+*.hnsw
+*.index
+*.odgt
+*.bin
+*.jsonl
+*.log
+*.resource.txt
+
+# Local environment/config copies (the checked-in example remains tracked)
+*.env
+.env*
+!configs/*.env.example
+
+# IDE and operating-system files
+.vscode/
+.idea/
+.vs/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+
+# Temporary and backup files
+*.tmp
+*.bak
+*~
+

@@ -1,0 +1,24 @@
+Cell-DSG research artifact
+
+1. Dynamic Segment Graph
+   Source: https://github.com/rutgers-db/Dynamic-Range-Filtering-ANNS
+   License: MIT (see LICENSE)
+   Use here: Cell-DSG reuses the DSG graph, persistence, range-search, and
+   insertion implementation and adds multi-attribute composition, experiment
+   applications, and release packaging. Existing author notices are retained.
+
+2. hnswlib
+   Source: https://github.com/nmslib/hnswlib
+   License: Apache License 2.0 (see third_party/hnswlib/LICENSE)
+   Use here: embedded header-derived HNSW implementation used during DSG build
+   and by HNSW-based baselines. The inherited snapshot contains local changes;
+   the exact upstream commit was not recorded in the source repository.
+
+3. WinFilter-style comparison
+   Reference: Joshua Engels, Benjamin Landrum, Shangdi Yu, Laxman Dhulipala,
+   and Julian Shun, "Approximate Nearest Neighbor Search with Window Filters,"
+   ICML 2024, https://openreview.net/forum?id=8t8zBaGFar
+   Use here: a project-authored adapted implementation and batch-rebuild
+   dynamic variants. No upstream WinFilter source files are distributed here,
+   and the adaptations are not described as native upstream capabilities.
+

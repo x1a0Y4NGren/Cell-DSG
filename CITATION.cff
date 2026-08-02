@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "Please cite the Cell-DSG paper and this software artifact."
+title: "Cell-DSG: Incremental Multi-Attribute Range-Filtered Approximate Nearest Neighbor Search"
+type: software
+version: 0.1.0
+authors:
+  - family-names: "TO_BE_FILLED"
+    given-names: "TO_BE_FILLED"
+

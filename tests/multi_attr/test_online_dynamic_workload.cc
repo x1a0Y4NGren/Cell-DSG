@@ -1,5 +1,6 @@
 #include "multi_attr/online_dynamic_workload.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <filesystem>
@@ -37,6 +38,24 @@ void CopyPrefix(const std::filesystem::path &source,
 }  // namespace
 
 int main() {
+    const auto small_split =
+        multi_attr::BuildOnlineQuerySplit(12U, 9U, 3U);
+    const auto small_test_ids = multi_attr::OnlineQueryIds(
+        small_split, multi_attr::OnlineQueryPartition::Test);
+    const auto small_validation_ids = multi_attr::OnlineQueryIds(
+        small_split, multi_attr::OnlineQueryPartition::Validation);
+    assert((small_test_ids ==
+            std::vector<std::uint32_t>{0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U}));
+    assert((small_validation_ids ==
+            std::vector<std::uint32_t>{9U, 10U, 11U}));
+    for (const auto query_id : small_test_ids) {
+        assert(std::find(small_validation_ids.begin(), small_validation_ids.end(),
+                         query_id) == small_validation_ids.end());
+    }
+    ExpectThrows<std::invalid_argument>([] {
+        (void)multi_attr::BuildOnlineQuerySplit(11U, 9U, 3U);
+    });
+
     const auto query_split =
         multi_attr::BuildOnlineQuerySplit(1200U, 1000U, 200U);
     assert(query_split.test_begin == 0U);

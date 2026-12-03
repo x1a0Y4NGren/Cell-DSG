@@ -17,7 +17,10 @@ ATTRS_PATH="${ATTRS_PATH:?ATTRS_PATH is required}"
 INITIAL_LABELS_PATH="${INITIAL_LABELS_PATH:?INITIAL_LABELS_PATH is required}"
 REMAINING_LABELS_PATH="${REMAINING_LABELS_PATH:?REMAINING_LABELS_PATH is required}"
 SPLIT_SIDECAR_PATH="${SPLIT_SIDECAR_PATH:?SPLIT_SIDECAR_PATH is required}"
-REFERENCE_RANGES_ROOT="${REFERENCE_RANGES_ROOT:?REFERENCE_RANGES_ROOT is required}"
+REFERENCE_RANGES_ROOT="${REFERENCE_RANGES_ROOT-}"
+RANGE_REFERENCE_MODE="${RANGE_REFERENCE_MODE:-verify}"
+RANGE_GENERATION_MODE="${RANGE_GENERATION_MODE:-legacy}"
+FROZEN_RANGES_ROOT="${FROZEN_RANGES_ROOT-}"
 ATTR_DIM="${ATTR_DIM:-3}"
 QUERY_NUM="${QUERY_NUM:-1200}"
 TEST_QUERY_COUNT="${TEST_QUERY_COUNT:-1000}"
@@ -28,6 +31,7 @@ INITIAL_SIZE="${INITIAL_SIZE:-25000}"
 BATCH_SIZE="${BATCH_SIZE:-5000}"
 WORKLOAD_SEED="${WORKLOAD_SEED:-2025}"
 REPEAT_SEEDS="${REPEAT_SEEDS:-2025}"
+TUNING_SEED="${TUNING_SEED:-$WORKLOAD_SEED}"
 FIXED_SEARCH_EF="${FIXED_SEARCH_EF:-200}"
 FIXED_CANDIDATE_POOL_SIZE="${FIXED_CANDIDATE_POOL_SIZE:-100}"
 WARMUP_QUERY_COUNT="${WARMUP_QUERY_COUNT:-50}"
@@ -47,6 +51,72 @@ PLOT_PYTHON="${PLOT_PYTHON:-python3}"
 PLOT_PYTHONPATH="${PLOT_PYTHONPATH:-}"
 KNOWN_MAX_RSS_KIB="${KNOWN_MAX_RSS_KIB:-11725236}"
 MIN_DISK_FREE_GIB="${MIN_DISK_FREE_GIB:-30}"
+PRECOMPUTED_WORKLOAD_DIR="${PRECOMPUTED_WORKLOAD_DIR-}"
+PRECOMPUTED_WORKLOAD_MANIFEST_SHA256="${PRECOMPUTED_WORKLOAD_MANIFEST_SHA256-}"
+PRECOMPUTED_WORKLOAD_CHECKSUMS_SHA256="${PRECOMPUTED_WORKLOAD_CHECKSUMS_SHA256-}"
+SCALABILITY_COMMON="${SCALABILITY_COMMON-}"
+
+resolve_path() {
+  python3 - "$1" <<'PY'
+import pathlib, sys
+print(pathlib.Path(sys.argv[1]).resolve(strict=False))
+PY
+}
+
+path_is_within() {
+  python3 - "$1" "$2" <<'PY'
+import pathlib, sys
+child = pathlib.Path(sys.argv[1]).resolve(strict=False)
+parent = pathlib.Path(sys.argv[2]).resolve(strict=False)
+raise SystemExit(0 if child == parent or parent in child.parents else 1)
+PY
+}
+
+if [[ -v RUN_METHODS ]]; then
+  [[ -n "${RUN_METHODS//[[:space:]]/}" ]] || die "RUN_METHODS cannot be empty"
+else
+  RUN_METHODS="cell hnsw primary winfilter-p1 winfilter-p3 winfilter-p5"
+fi
+read -r -a METHODS <<< "$RUN_METHODS"
+declare -A SEEN_METHODS=()
+for method in "${METHODS[@]}"; do
+  case "$method" in
+    cell|hnsw|primary|winfilter-p1|winfilter-p3|winfilter-p5) ;;
+    *) die "unsupported RUN_METHODS entry: $method" ;;
+  esac
+  [[ -z "${SEEN_METHODS[$method]+x}" ]] ||
+    die "duplicate RUN_METHODS entry: $method"
+  SEEN_METHODS[$method]=1
+done
+[[ "${#METHODS[@]}" -gt 0 ]] || die "RUN_METHODS cannot be empty"
+
+[[ "$RANGE_REFERENCE_MODE" == "verify" ||
+   "$RANGE_REFERENCE_MODE" == "generate" ]] ||
+  die "RANGE_REFERENCE_MODE must be verify or generate"
+[[ "$RANGE_GENERATION_MODE" == "legacy" ||
+   "$RANGE_GENERATION_MODE" == "matched" ||
+   "$RANGE_GENERATION_MODE" == "distribution_matched" ]] ||
+  die "RANGE_GENERATION_MODE must be legacy, matched, or distribution_matched"
+if [[ "$RANGE_REFERENCE_MODE" == "verify" ]]; then
+  [[ -n "$REFERENCE_RANGES_ROOT" ]] ||
+    die "REFERENCE_RANGES_ROOT is required in verify mode"
+  [[ -d "$REFERENCE_RANGES_ROOT" ]] ||
+    die "missing reference range root: $REFERENCE_RANGES_ROOT"
+elif [[ -n "$REFERENCE_RANGES_ROOT" ]]; then
+  die "REFERENCE_RANGES_ROOT is forbidden in generate mode"
+fi
+if [[ "$RANGE_GENERATION_MODE" == "distribution_matched" ]]; then
+  [[ "$RANGE_REFERENCE_MODE" == "generate" ]] ||
+    die "distribution_matched requires RANGE_REFERENCE_MODE=generate"
+  [[ -d "$FROZEN_RANGES_ROOT" ]] ||
+    die "distribution_matched requires FROZEN_RANGES_ROOT"
+elif [[ -n "$FROZEN_RANGES_ROOT" ]]; then
+  die "FROZEN_RANGES_ROOT is only valid for distribution_matched"
+fi
+if [[ "$RANGE_GENERATION_MODE" != "legacy" &&
+      "$RANGE_REFERENCE_MODE" != "generate" ]]; then
+  die "non-legacy range generation requires generate mode"
+fi
 
 [[ "$MODE" == "toy" || "$MODE" == "deep-smoke" || "$MODE" == "formal" ]] ||
   die "MODE must be toy, deep-smoke, or formal"
@@ -59,14 +129,34 @@ fi
 if [[ "$MAX_BATCHES" -gt 0 && "$SKIP_TUNING" != "1" ]]; then
   die "partial-checkpoint smoke requires SKIP_TUNING=1"
 fi
+USE_PRECOMPUTED_WORKLOAD=0
+RESOLVED_PRECOMPUTED_WORKLOAD_DIR=""
+if [[ -n "$PRECOMPUTED_WORKLOAD_DIR" ||
+      -n "$PRECOMPUTED_WORKLOAD_MANIFEST_SHA256" ||
+      -n "$PRECOMPUTED_WORKLOAD_CHECKSUMS_SHA256" ]]; then
+  [[ -n "$PRECOMPUTED_WORKLOAD_DIR" ]] ||
+    die "PRECOMPUTED_WORKLOAD_DIR is required for external workload mode"
+  [[ -n "$PRECOMPUTED_WORKLOAD_MANIFEST_SHA256" ]] ||
+    die "PRECOMPUTED_WORKLOAD_MANIFEST_SHA256 is required for external workload mode"
+  [[ -n "$PRECOMPUTED_WORKLOAD_CHECKSUMS_SHA256" ]] ||
+    die "PRECOMPUTED_WORKLOAD_CHECKSUMS_SHA256 is required for external workload mode"
+  [[ -d "$PRECOMPUTED_WORKLOAD_DIR" ]] ||
+    die "missing precomputed workload directory: $PRECOMPUTED_WORKLOAD_DIR"
+  RESOLVED_PRECOMPUTED_WORKLOAD_DIR="$(resolve_path "$PRECOMPUTED_WORKLOAD_DIR")"
+  if path_is_within "$RESOLVED_PRECOMPUTED_WORKLOAD_DIR" "$RESULT_ROOT"; then
+    die "precomputed workload source is inside child result directory"
+  fi
+  if path_is_within "$RESULT_ROOT" "$RESOLVED_PRECOMPUTED_WORKLOAD_DIR"; then
+    die "child result directory overlaps precomputed workload source"
+  fi
+  USE_PRECOMPUTED_WORKLOAD=1
+fi
+
 [[ ! -e "$RESULT_ROOT" ]] || die "RESULT_ROOT exists; refusing overwrite"
 for path in "$DATASET_PATH" "$QUERY_PATH" "$ATTRS_PATH" \
   "$INITIAL_LABELS_PATH" "$REMAINING_LABELS_PATH" "$SPLIT_SIDECAR_PATH"; do
   [[ -f "$path" ]] || die "missing input file: $path"
 done
-[[ -d "$REFERENCE_RANGES_ROOT" ]] ||
-  die "missing reference range root: $REFERENCE_RANGES_ROOT"
-
 WORKLOAD_EXE="$BUILD_DIR/apps/generate_online_dynamic_workload"
 TUNE_EXE="$BUILD_DIR/apps/tune_online_dynamic_method"
 METHOD_EXE="$BUILD_DIR/apps/run_online_dynamic_method"
@@ -75,6 +165,7 @@ for executable in "$WORKLOAD_EXE" "$TUNE_EXE" "$METHOD_EXE"; do
 done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCALABILITY_COMMON="${SCALABILITY_COMMON:-$SCRIPT_DIR/phase8_scalability_common.py}"
 TUNE_SELECTOR="$SCRIPT_DIR/tune_phase61_online_dynamic.py"
 COLLECTOR="$SCRIPT_DIR/collect_phase61_online_dynamic.py"
 RESOURCE_CHECK="$SCRIPT_DIR/check_phase61_resources.py"
@@ -85,6 +176,10 @@ for script in "$TUNE_SELECTOR" "$COLLECTOR" "$RESOURCE_CHECK" \
   "$AGGREGATOR" "$PLOTTER" "$EVIDENCE"; do
   [[ -f "$script" ]] || die "missing script: $script"
 done
+if [[ "$USE_PRECOMPUTED_WORKLOAD" -eq 1 ]]; then
+  [[ -f "$SCALABILITY_COMMON" ]] ||
+    die "missing scalability common validator: $SCALABILITY_COMMON"
+fi
 
 PARENT="$(dirname "$RESULT_ROOT")"
 mkdir -p "$PARENT"
@@ -100,6 +195,39 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+
+ACTIVE_WORKLOAD_DIR="$STAGING/workload"
+if [[ "$USE_PRECOMPUTED_WORKLOAD" -eq 1 ]]; then
+  ACTIVE_WORKLOAD_DIR="$RESOLVED_PRECOMPUTED_WORKLOAD_DIR"
+  if path_is_within "$ACTIVE_WORKLOAD_DIR" "$STAGING"; then
+    die "precomputed workload source is inside child result staging directory"
+  fi
+  if path_is_within "$STAGING" "$ACTIVE_WORKLOAD_DIR"; then
+    die "child result staging directory overlaps precomputed workload source"
+  fi
+fi
+
+validate_external_workload() {
+  [[ "$USE_PRECOMPUTED_WORKLOAD" -eq 1 ]] || return 0
+  local workload_manifest="$ACTIVE_WORKLOAD_DIR/workload_manifest.json"
+  local checksum_catalog="$ACTIVE_WORKLOAD_DIR/checksums.json"
+  [[ -f "$workload_manifest" ]] ||
+    die "missing precomputed workload manifest: $workload_manifest"
+  [[ -f "$checksum_catalog" ]] ||
+    die "missing precomputed workload checksum catalog: $checksum_catalog"
+  local actual_manifest_sha256
+  actual_manifest_sha256="$(sha256sum "$workload_manifest" | awk '{print $1}')"
+  [[ "$actual_manifest_sha256" == "$PRECOMPUTED_WORKLOAD_MANIFEST_SHA256" ]] ||
+    die "precomputed workload manifest SHA-256 mismatch"
+  if ! python3 "$SCALABILITY_COMMON" \
+      --root "$ACTIVE_WORKLOAD_DIR" \
+      --catalog "$checksum_catalog" \
+      --catalog-sha256 "$PRECOMPUTED_WORKLOAD_CHECKSUMS_SHA256"; then
+    die "precomputed workload checksum-tree validation failed"
+  fi
+}
+
+validate_external_workload
 
 mkdir -p "$STAGING"/{logs,raw,tuning_raw}
 if [[ -n "${GIT_COMMIT_OVERRIDE:-}" ]]; then
@@ -121,6 +249,10 @@ initial_labels_path: "$INITIAL_LABELS_PATH"
 remaining_labels_path: "$REMAINING_LABELS_PATH"
 split_sidecar_path: "$SPLIT_SIDECAR_PATH"
 reference_ranges_root: "$REFERENCE_RANGES_ROOT"
+range_reference_mode: "$RANGE_REFERENCE_MODE"
+range_generation_mode: "$RANGE_GENERATION_MODE"
+frozen_ranges_root: "$FROZEN_RANGES_ROOT"
+run_methods: "$RUN_METHODS"
 attr_dim: $ATTR_DIM
 query_num: $QUERY_NUM
 test_query_count: $TEST_QUERY_COUNT
@@ -132,6 +264,7 @@ batch_size: $BATCH_SIZE
 max_batches: $MAX_BATCHES
 workload_seed: $WORKLOAD_SEED
 repeat_seeds: "$REPEAT_SEEDS"
+tuning_seed: $TUNING_SEED
 fixed_search_ef: $FIXED_SEARCH_EF
 fixed_candidate_pool_size: $FIXED_CANDIDATE_POOL_SIZE
 warmup_query_count: $WARMUP_QUERY_COUNT
@@ -257,28 +390,48 @@ for path in sorted(root.rglob("*")):
     json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
 )
 PY
+  validate_external_workload
   mv "$STAGING" "$RESULT_ROOT"
   SUCCESS=1
   echo "Phase 6.1 formal run blocked by resource gate: $RESULT_ROOT" >&2
   exit 2
 fi
 
-"$WORKLOAD_EXE" \
-  -dataset "$DATASET" -N "$N" \
-  -dataset_path "$DATASET_PATH" -query_path "$QUERY_PATH" \
-  -attrs_path "$ATTRS_PATH" -attr_dim "$ATTR_DIM" \
-  -initial_labels_path "$INITIAL_LABELS_PATH" \
-  -remaining_labels_path "$REMAINING_LABELS_PATH" \
-  -split_sidecar_path "$SPLIT_SIDECAR_PATH" \
-  -reference_ranges_root "$REFERENCE_RANGES_ROOT" \
-  -output_dir "$STAGING/workload" -query_num "$QUERY_NUM" \
-  -test_query_count "$TEST_QUERY_COUNT" \
-  -validation_query_count "$VALIDATION_QUERY_COUNT" \
-  -reference_query_count "$REFERENCE_QUERY_COUNT" \
-  -query_k "$QUERY_K" -seed "$WORKLOAD_SEED" \
-  -initial_size "$INITIAL_SIZE" -batch_size "$BATCH_SIZE" \
-  "${MAX_BATCH_ARGS[@]}" \
-  > "$STAGING/logs/workload.log" 2>&1
+RANGE_REFERENCE_ARGS=(-range_reference_mode "$RANGE_REFERENCE_MODE")
+if [[ "$RANGE_REFERENCE_MODE" == "verify" ]]; then
+  RANGE_REFERENCE_ARGS+=(
+    -reference_ranges_root "$REFERENCE_RANGES_ROOT"
+    -reference_query_count "$REFERENCE_QUERY_COUNT"
+  )
+fi
+if [[ "$RANGE_GENERATION_MODE" != "legacy" ]]; then
+  RANGE_REFERENCE_ARGS+=(
+    -range_generation_mode "$RANGE_GENERATION_MODE"
+  )
+fi
+if [[ "$RANGE_GENERATION_MODE" == "distribution_matched" ]]; then
+  RANGE_REFERENCE_ARGS+=(
+    -frozen_ranges_root "$FROZEN_RANGES_ROOT"
+  )
+fi
+
+if [[ "$USE_PRECOMPUTED_WORKLOAD" -eq 0 ]]; then
+  "$WORKLOAD_EXE" \
+    -dataset "$DATASET" -N "$N" \
+    -dataset_path "$DATASET_PATH" -query_path "$QUERY_PATH" \
+    -attrs_path "$ATTRS_PATH" -attr_dim "$ATTR_DIM" \
+    -initial_labels_path "$INITIAL_LABELS_PATH" \
+    -remaining_labels_path "$REMAINING_LABELS_PATH" \
+    -split_sidecar_path "$SPLIT_SIDECAR_PATH" \
+    "${RANGE_REFERENCE_ARGS[@]}" \
+    -output_dir "$STAGING/workload" -query_num "$QUERY_NUM" \
+    -test_query_count "$TEST_QUERY_COUNT" \
+    -validation_query_count "$VALIDATION_QUERY_COUNT" \
+    -query_k "$QUERY_K" -seed "$WORKLOAD_SEED" \
+    -initial_size "$INITIAL_SIZE" -batch_size "$BATCH_SIZE" \
+    "${MAX_BATCH_ARGS[@]}" \
+    > "$STAGING/logs/workload.log" 2>&1
+fi
 
 python3 - "$STAGING/trial_budgets.csv" "$N" "$QUERY_K" \
   "$FIXED_SEARCH_EF" "$FIXED_CANDIDATE_POOL_SIZE" <<'PY'
@@ -298,20 +451,32 @@ with open(out, "w", newline="", encoding="utf-8") as handle:
                 writer.writerow((ef, pool))
 PY
 
+TUNE_METHODS=()
+declare -A SEEN_TUNE_METHODS=()
+for method in "${METHODS[@]}"; do
+  tune_method="$method"
+  [[ "$method" == winfilter-* ]] && tune_method="winfilter"
+  if [[ -z "${SEEN_TUNE_METHODS[$tune_method]+x}" ]]; then
+    TUNE_METHODS+=("$tune_method")
+    SEEN_TUNE_METHODS[$tune_method]=1
+  fi
+done
+
 if [[ "$SKIP_TUNING" == "0" ]]; then
   TUNE_INPUTS=()
-  for method in cell hnsw primary winfilter; do
+  for method in "${TUNE_METHODS[@]}"; do
     trials="$STAGING/tuning_raw/${method}.csv"
+    validate_external_workload
     /usr/bin/time -v -o "$STAGING/logs/tune_${method}.resource.txt" \
       "$TUNE_EXE" \
       -method "$method" -dataset "$DATASET" -N "$N" \
       -dataset_path "$DATASET_PATH" -query_path "$QUERY_PATH" \
       -attrs_path "$ATTRS_PATH" -attr_dim "$ATTR_DIM" \
-      -workload_dir "$STAGING/workload" \
+      -workload_dir "$ACTIVE_WORKLOAD_DIR" \
       -trials_path "$STAGING/trial_budgets.csv" -output_csv "$trials" \
       -query_num "$QUERY_NUM" -test_query_count "$TEST_QUERY_COUNT" \
       -validation_query_count "$VALIDATION_QUERY_COUNT" -query_k "$QUERY_K" \
-      -seed "$WORKLOAD_SEED" -warmup_query_count "$WARMUP_QUERY_COUNT" \
+      -seed "$TUNING_SEED" -warmup_query_count "$WARMUP_QUERY_COUNT" \
       -segments_per_attr "$SEGMENTS_PER_ATTR" \
       -min_cell_size "$MIN_CELL_SIZE" -dsg_k "$DSG_K" \
       -dsg_ef_construction "$DSG_EF_CONSTRUCTION" \
@@ -323,14 +488,15 @@ if [[ "$SKIP_TUNING" == "0" ]]; then
     TUNE_INPUTS+=("$trials")
   done
   python3 "$TUNE_SELECTOR" --input-csv "${TUNE_INPUTS[@]}" \
-    --output-dir "$STAGING/tuning"
+    --output-dir "$STAGING/tuning" --methods "${TUNE_METHODS[@]}"
 else
   mkdir -p "$STAGING/tuning"
   python3 - "$STAGING/tuning" "$FIXED_SEARCH_EF" \
-    "$FIXED_CANDIDATE_POOL_SIZE" <<'PY'
+    "$FIXED_CANDIDATE_POOL_SIZE" "${TUNE_METHODS[@]}" <<'PY'
 import csv, json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
-ef, pool = map(int, sys.argv[2:])
+ef, pool = map(int, sys.argv[2:4])
+methods = sys.argv[4:]
 rows = [
     {
         "method": method,
@@ -339,7 +505,7 @@ rows = [
         "candidate_pool_size": pool,
         "target_reached": "false",
     }
-    for method in ("cell", "hnsw", "primary", "winfilter")
+    for method in methods
     for ratio in ("0.01", "0.08", "0.64")
 ]
 fields = (
@@ -376,23 +542,49 @@ QUERY_SHA="$(sha256sum "$QUERY_PATH" | awk '{print $1}')"
 ATTRS_SHA="$(sha256sum "$ATTRS_PATH" | awk '{print $1}')"
 INITIAL_SHA="$(sha256sum "$INITIAL_LABELS_PATH" | awk '{print $1}')"
 REMAINING_SHA="$(sha256sum "$REMAINING_LABELS_PATH" | awk '{print $1}')"
-GT_SHA="$(sha256sum "$STAGING/workload/online_groundtruth.odgt" | awk '{print $1}')"
+GT_SHA="$(sha256sum "$ACTIVE_WORKLOAD_DIR/online_groundtruth.odgt" | awk '{print $1}')"
+QUERY_SPLIT_SHA="$(sha256sum "$ACTIVE_WORKLOAD_DIR/query_split.json" | awk '{print $1}')"
+WORKLOAD_MANIFEST_SHA="$(sha256sum "$ACTIVE_WORKLOAD_DIR/workload_manifest.json" | awk '{print $1}')"
+
+if [[ "$USE_PRECOMPUTED_WORKLOAD" -eq 1 ]]; then
+  python3 - "$STAGING/workload_reference.json" "$ACTIVE_WORKLOAD_DIR" \
+    "$WORKLOAD_MANIFEST_SHA" "$GT_SHA" \
+    "$PRECOMPUTED_WORKLOAD_CHECKSUMS_SHA256" <<'PY'
+import json, sys
+path, source, manifest_sha, groundtruth_sha, catalog_sha = sys.argv[1:]
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump({
+        "source": source,
+        "workload_manifest_sha256": manifest_sha,
+        "groundtruth_sha256": groundtruth_sha,
+        "checksum_catalog_sha256": catalog_sha,
+    }, handle, indent=2)
+    handle.write("\n")
+PY
+fi
 
 python3 - "$STAGING/run_config.json" "$GIT_COMMIT" "$REPEAT_SEEDS" \
   "$INITIAL_SIZE" "$BATCH_SIZE" "$ACTIVE_FINAL_SIZE" "$TEST_QUERY_COUNT" \
   "$FIXED_SEARCH_EF" "$FIXED_CANDIDATE_POOL_SIZE" \
   "$DATASET_SHA" "$QUERY_SHA" "$ATTRS_SHA" "$INITIAL_SHA" "$REMAINING_SHA" \
-  "$GT_SHA" <<'PY'
+  "$GT_SHA" "$DATASET" "$RUN_METHODS" "$QUERY_SPLIT_SHA" \
+  "$WORKLOAD_MANIFEST_SHA" <<'PY'
 import json, sys
 (path, commit, seeds, initial, batch, final, queries, ef, pool,
- dataset_sha, query_sha, attrs_sha, initial_sha, remaining_sha, gt_sha) = sys.argv[1:]
+ dataset_sha, query_sha, attrs_sha, initial_sha, remaining_sha, gt_sha,
+ dataset, methods, query_split_sha, workload_manifest_sha) = sys.argv[1:]
 initial, batch, final = map(int, (initial, batch, final))
 config = {
-  "format_version": 1,
+  "format_version": 2,
+  "result_schema_version": "phase7-online-v1",
   "git_commit": commit,
+  "raw_record_git_commit": commit,
+  "dataset": dataset,
+  "query_split_sha256": query_split_sha,
+  "workload_manifest_sha256": workload_manifest_sha,
   "repeat_seeds": [int(x) for x in seeds.split()],
-  "methods": ["cell", "hnsw", "primary", "winfilter-p1",
-              "winfilter-p3", "winfilter-p5"],
+  "raw_record_repeat_seeds": [int(x) for x in seeds.split()],
+  "methods": methods.split(),
   "initial_size": initial,
   "batch_size": batch,
   "final_size": final,
@@ -415,7 +607,6 @@ with open(path, "w", encoding="utf-8") as handle:
 PY
 
 read -r -a SEEDS <<< "$REPEAT_SEEDS"
-METHODS=(cell hnsw primary winfilter-p1 winfilter-p3 winfilter-p5)
 for repeat_index in "${!SEEDS[@]}"; do
   repeat=$((repeat_index + 1))
   repeat_dir="$STAGING/raw/repeat_$(printf '%02d' "$repeat")"
@@ -425,6 +616,7 @@ for repeat_index in "${!SEEDS[@]}"; do
   for ((position=0; position<${#METHODS[@]}; ++position)); do
     method="${METHODS[$(((position + offset) % ${#METHODS[@]}))]}"
     output="$repeat_dir/${method}.jsonl"
+    validate_external_workload
     /usr/bin/time -v -o "$log_dir/${method}.resource.txt" \
       "$METHOD_EXE" \
       -method "$method" -dataset "$DATASET" -N "$N" \
@@ -433,13 +625,14 @@ for repeat_index in "${!SEEDS[@]}"; do
       -initial_labels_path "$INITIAL_LABELS_PATH" \
       -remaining_labels_path "$REMAINING_LABELS_PATH" \
       -split_sidecar_path "$SPLIT_SIDECAR_PATH" \
-      -workload_dir "$STAGING/workload" \
+      -workload_dir "$ACTIVE_WORKLOAD_DIR" \
       -matched_params_path "$STAGING/tuning/selected_params.csv" \
       -output_jsonl "$output" -query_num "$QUERY_NUM" \
       -test_query_count "$TEST_QUERY_COUNT" \
       -validation_query_count "$VALIDATION_QUERY_COUNT" -query_k "$QUERY_K" \
       -seed "${SEEDS[$repeat_index]}" -initial_size "$INITIAL_SIZE" \
       -batch_size "$BATCH_SIZE" -repeat "$repeat" \
+      -repeat_seed "${SEEDS[$repeat_index]}" -git_commit "$GIT_COMMIT" \
       -fixed_search_ef "$FIXED_SEARCH_EF" \
       -fixed_candidate_pool_size "$FIXED_CANDIDATE_POOL_SIZE" \
       -warmup_query_count "$WARMUP_QUERY_COUNT" \
@@ -476,6 +669,7 @@ if [[ "$SKIP_PLOTS" == "0" ]]; then
   # metadata in addition to the tables and figures.
   python3 "$EVIDENCE" --result-dir "$STAGING"
 fi
+validate_external_workload
 mv "$STAGING" "$RESULT_ROOT"
 SUCCESS=1
 trap - EXIT

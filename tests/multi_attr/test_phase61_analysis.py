@@ -60,6 +60,71 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["online_time_ms_median"], 17.0)
 
+    def test_cell_diagnostic_and_query_distribution_aggregation(self):
+        module = load_module(ARGS.aggregator)
+        occupancy_initial = json.dumps([
+            {"cell_id": 0, "cell_size": 4, "representation": "exact_list"},
+            {"cell_id": 1, "cell_size": 0, "representation": "empty"},
+        ], separators=(",", ":"))
+        occupancy_final = json.dumps([
+            {"cell_id": 0, "cell_size": 5, "representation": "dsg"},
+            {"cell_id": 1, "cell_size": 3, "representation": "exact_list"},
+        ], separators=(",", ":"))
+        rows = []
+        for batch, current, occupancy, transitions in (
+            ("0", "4", occupancy_initial, "0"),
+            ("1", "8", occupancy_final, "1"),
+        ):
+            rows.append({
+                "record_type": "cell_diagnostics", "method": "cell",
+                "repeat": "1", "batch_index": batch, "current_size": current,
+                "total_cells": "2", "non_empty_cells": "1" if batch == "0" else "2",
+                "dsg_cells": "0" if batch == "0" else "1",
+                "exact_list_cells": "1", "average_cell_size": str(int(current) / 2),
+                "minimum_cell_size": "0" if batch == "0" else "3",
+                "maximum_cell_size": "4" if batch == "0" else "5",
+                "cell_size_p50": "2" if batch == "0" else "4",
+                "cell_size_p90": "3.6" if batch == "0" else "4.8",
+                "cell_size_p99": "3.96" if batch == "0" else "4.98",
+                "brute_to_dsg_transition_count": transitions,
+                "index_size_bytes": "100", "indexed_label_count": current,
+                "cell_occupancy": occupancy,
+            })
+        diagnostics = module.aggregate_cell_diagnostics(rows)
+        self.assertEqual(len(diagnostics), 2)
+        self.assertEqual(diagnostics[-1]["indexed_label_count_median"], 8.0)
+        self.assertEqual(
+            diagnostics[-1]["brute_to_dsg_transition_count_median"], 1.0
+        )
+        occupancy_rows = module.cell_occupancy_rows(rows)
+        self.assertEqual(
+            list(occupancy_rows[0]),
+            ["method", "repeat", "batch_index", "current_size", "cell_id",
+             "cell_size", "representation"],
+        )
+        self.assertEqual(len(occupancy_rows), 4)
+        self.assertEqual(occupancy_rows[-1]["cell_size"], 3)
+
+        query = {
+            "record_type": "query", "method": "cell", "batch_index": "1",
+            "current_size": "8", "last_rebuilt_size": "8", "range_ratio": "0.01",
+            "budget_mode": "recall_matched", "query_mode": "current",
+            "search_ef": "8", "candidate_pool_size": "4", "target_reached": "False",
+        }
+        for metric in module.QUERY_METRICS:
+            query[metric] = "0"
+        query.update({
+            "candidates_p50": "3", "candidates_p90": "5",
+            "avg_candidates": "4", "avg_candidate_count": "4",
+            "avg_touched_cells": "2", "touched_cells_p50": "1",
+            "touched_cells_p90": "3", "incomplete_query_count": "2",
+        })
+        aggregated = module.aggregate_queries([query])[0]
+        self.assertEqual(aggregated["candidates_p90_median"], 5.0)
+        self.assertEqual(aggregated["touched_cells_p50_median"], 1.0)
+        self.assertEqual(aggregated["incomplete_query_count_median"], 2.0)
+        self.assertEqual(aggregated["target_reached"], "False")
+
     def test_evidence_outputs_and_manifest_cover_final_metadata(self):
         module = load_module(ARGS.evidence)
         with tempfile.TemporaryDirectory(prefix="phase61_evidence_") as temp:

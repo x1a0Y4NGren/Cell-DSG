@@ -6,6 +6,7 @@
 #include <array>
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -19,6 +20,10 @@
 #include <vector>
 
 namespace {
+
+bool Near(double left, double right) {
+    return std::fabs(left - right) <= 1e-12;
+}
 
 class TemporaryDirectory {
 public:
@@ -612,6 +617,56 @@ int main() {
     assert(index.totalCells() == 4);
     assert(index.nonEmptyCells() == 3);
     assert(index.indexSizeBytes() == stats.index_size_bytes);
+    const auto diagnostics = index.diagnostics();
+    assert(diagnostics.total_cells == 4U);
+    assert(diagnostics.non_empty_cells == 3U);
+    assert(diagnostics.dsg_cells == 2U);
+    assert(diagnostics.exact_list_cells == 1U);
+    assert(diagnostics.indexed_label_count == 24U);
+    assert(diagnostics.brute_to_dsg_transition_count == 0U);
+    assert(Near(diagnostics.average_cell_size, 6.0));
+    assert(diagnostics.minimum_cell_size == 0U);
+    assert(diagnostics.maximum_cell_size == 10U);
+    assert(Near(diagnostics.cell_size_p50, 7.0));
+    assert(Near(diagnostics.cell_size_p90, 9.4));
+    assert(Near(diagnostics.cell_size_p99, 9.94));
+    assert(diagnostics.cell_occupancy.size() == 4U);
+    assert(diagnostics.cell_occupancy[0].cell_id == 0U);
+    assert(diagnostics.cell_occupancy[0].cell_size == 10U);
+    assert(diagnostics.cell_occupancy[0].representation == "dsg");
+    assert(diagnostics.cell_occupancy[1].cell_size == 6U);
+    assert(diagnostics.cell_occupancy[1].representation == "exact_list");
+    assert(diagnostics.cell_occupancy[2].cell_size == 8U);
+    assert(diagnostics.cell_occupancy[2].representation == "dsg");
+    assert(diagnostics.cell_occupancy[3].cell_size == 0U);
+    assert(diagnostics.cell_occupancy[3].representation == "empty");
+
+    const auto dynamic_directory = temporary.path() / "dynamic_diagnostics";
+    std::vector<unsigned> dynamic_initial;
+    for (unsigned label = 0U; label <= 6U; ++label) dynamic_initial.push_back(label);
+    for (unsigned label = 10U; label < 24U; ++label) dynamic_initial.push_back(label);
+    (void)multi_attr::CellDSGIndex::buildSubsetAndSave(
+        data, attributes, dynamic_directory.string(), build_options,
+        dynamic_initial);
+    auto dynamic = multi_attr::CellDSGIndex::loadDynamic(
+        &data, attributes, dynamic_directory.string(), 2U);
+    dynamic.prepareRemainingLabels({7U, 8U, 9U});
+    const auto before_transition = dynamic.diagnostics();
+    assert(before_transition.dsg_cells == 1U);
+    assert(before_transition.exact_list_cells == 2U);
+    assert(before_transition.brute_to_dsg_transition_count == 0U);
+    const auto inserted = dynamic.insert(attributes, 7U);
+    assert(inserted.brute_to_dsg_transition);
+    const auto after_transition = dynamic.diagnostics();
+    assert(after_transition.dsg_cells == 2U);
+    assert(after_transition.exact_list_cells == 1U);
+    assert(after_transition.indexed_label_count == 22U);
+    assert(after_transition.brute_to_dsg_transition_count == 1U);
+    std::size_t occupied = 0U;
+    for (const auto &cell : after_transition.cell_occupancy) {
+        occupied += cell.cell_size;
+    }
+    assert(occupied == after_transition.indexed_label_count);
 
     TestDsgLoadValidation(index_directory, data, attributes);
 

@@ -23,10 +23,22 @@ target_link_libraries(generate_online_dynamic_workload PRIVATE multi_attr_core)
 target_include_directories(generate_online_dynamic_workload PRIVATE
     ${PROJECT_SOURCE_DIR}/include/multi_attr
 )
+add_dsg_app(audit_distribution_preflight
+            multi_attr/audit_distribution_preflight.cc)
+target_link_libraries(audit_distribution_preflight PRIVATE multi_attr_core)
+target_include_directories(audit_distribution_preflight PRIVATE
+    ${PROJECT_SOURCE_DIR}/include/multi_attr
+)
 add_dsg_app(run_online_dynamic_method
             multi_attr/run_online_dynamic_method.cc)
 target_link_libraries(run_online_dynamic_method PRIVATE
     online_dynamic_backend_core online_winfilter_backend_core)
+add_dsg_app(benchmark_cell_dsg_promotion
+            multi_attr/benchmark_cell_dsg_promotion.cc)
+target_link_libraries(benchmark_cell_dsg_promotion PRIVATE cell_dsg_core)
+target_include_directories(benchmark_cell_dsg_promotion PRIVATE
+    ${PROJECT_SOURCE_DIR}/include/multi_attr
+)
 add_dsg_app(tune_online_dynamic_method
             multi_attr/tune_online_dynamic_method.cc)
 target_link_libraries(tune_online_dynamic_method PRIVATE

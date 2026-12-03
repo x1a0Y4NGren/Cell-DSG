@@ -2,14 +2,18 @@
 
 #include "data_wrapper.h"
 #include "multi_attr/attribute_store.h"
+#include "multi_attr/cell_dsg.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace multi_attr {
+
+using OnlineBackendDiagnostics = CellDsgDiagnostics;
 
 enum class OnlineBackendKind {
     CellDsg,
@@ -65,6 +69,7 @@ public:
     virtual std::size_t indexedLabelCount() const noexcept = 0;
     virtual double initialBuildTimeMs() const noexcept = 0;
     virtual std::uintmax_t initialIndexSizeBytes() const noexcept = 0;
+    virtual std::optional<OnlineBackendDiagnostics> diagnostics() const = 0;
 };
 
 std::unique_ptr<OnlineDynamicBackend> BuildOnlineDynamicBackend(
@@ -75,4 +80,3 @@ std::unique_ptr<OnlineDynamicBackend> BuildOnlineDynamicBackend(
     const OnlineBackendOptions &options);
 
 }  // namespace multi_attr
-

@@ -139,6 +139,9 @@ public:
     std::uintmax_t initialIndexSizeBytes() const noexcept override {
         return initial_size_bytes_;
     }
+    std::optional<OnlineBackendDiagnostics> diagnostics() const override {
+        return index_->diagnostics();
+    }
 
 private:
     const AttributeStore &attributes_;
@@ -223,6 +226,9 @@ public:
     double initialBuildTimeMs() const noexcept override { return build_ms_; }
     std::uintmax_t initialIndexSizeBytes() const noexcept override {
         return initial_size_bytes_;
+    }
+    std::optional<OnlineBackendDiagnostics> diagnostics() const override {
+        return std::nullopt;
     }
 
 private:
@@ -320,6 +326,9 @@ public:
     double initialBuildTimeMs() const noexcept override { return build_ms_; }
     std::uintmax_t initialIndexSizeBytes() const noexcept override {
         return initial_size_bytes_;
+    }
+    std::optional<OnlineBackendDiagnostics> diagnostics() const override {
+        return std::nullopt;
     }
 
 private:

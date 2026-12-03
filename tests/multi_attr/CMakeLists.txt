@@ -388,6 +388,40 @@ add_test(
             ${PROJECT_SOURCE_DIR}/scripts/multi_attr/generate_synthetic_attrs.py
 )
 
+add_test(
+    NAME multi_attr_phase8_distribution_audit
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase8_distribution_audit.py
+            --auditor $<TARGET_FILE:audit_distribution_preflight>
+            --attribute-generator
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/generate_synthetic_attrs.py
+            --split-generator $<TARGET_FILE:generate_dynamic_label_split>
+            --python ${Python3_EXECUTABLE}
+)
+
+add_test(
+    NAME multi_attr_phase8_preflight_driver
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase8_preflight_driver.py
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/experiments/run_phase8_distribution_preflight.py
+)
+
+add_test(
+    NAME multi_attr_phase8_distribution_formal_runner
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase8_distribution_formal_runner.py
+            --runner
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/experiments/run_phase8_distribution_formal.py
+)
+
+add_test(
+    NAME multi_attr_phase8_distribution_formal_analysis
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase8_distribution_formal_analysis.py
+            --aggregator
+            ${PROJECT_SOURCE_DIR}/analysis/phase8/aggregate_distribution_formal.py
+)
+
 add_test(NAME multi_attr_generate_external
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/multi_attr/generate_synthetic_attrs.py
             --N 8 --attr-dim 3 --seed 2025 --value-max 99
@@ -407,4 +441,180 @@ add_test(
     NAME cell_dsg_release_smoke_contract
     COMMAND ${Python3_EXECUTABLE}
             ${PROJECT_SOURCE_DIR}/tests/release/test_smoke_script_contract.py
+)
+
+add_test(
+    NAME multi_attr_phase7_method_resource_gate
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase7_method_resource_gate.py
+            --checker
+            ${CMAKE_SOURCE_DIR}/scripts/multi_attr/experiments/check_phase7_method_resources.py
+)
+
+add_test(
+    NAME multi_attr_phase7_formal_monitor
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase7_formal_monitor.py
+            --monitor
+            ${CMAKE_SOURCE_DIR}/scripts/multi_attr/experiments/monitor_phase7_formal_process.py
+)
+
+add_test(
+    NAME multi_attr_texmex_source_catalog
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_texmex_source_catalog.py
+            --catalog
+            ${PROJECT_SOURCE_DIR}/scripts/datasets/texmex_sources.json
+)
+
+add_test(
+    NAME multi_attr_texmex_download
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_texmex_download.py
+            --downloader
+            ${PROJECT_SOURCE_DIR}/scripts/datasets/download_texmex_dataset.py
+            --catalog
+            ${PROJECT_SOURCE_DIR}/scripts/datasets/texmex_sources.json
+            --python ${Python3_EXECUTABLE}
+)
+
+add_test(
+    NAME multi_attr_prepare_texmex_dataset
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_prepare_texmex_dataset.py
+            --converter
+            ${PROJECT_SOURCE_DIR}/scripts/datasets/prepare_texmex_dataset.py
+            --python ${Python3_EXECUTABLE}
+)
+
+add_test(
+    NAME multi_attr_prepare_multidataset_pilot
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_prepare_multidataset_pilot.py
+            --preparer
+            ${PROJECT_SOURCE_DIR}/scripts/datasets/prepare_multidataset_pilot.py
+            --attribute-generator
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/generate_synthetic_attrs.py
+            --split-generator $<TARGET_FILE:generate_dynamic_label_split>
+            --python ${Python3_EXECUTABLE}
+)
+
+add_test(
+    NAME multi_attr_phase7_analysis
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase7_analysis.py
+            --aggregator
+            ${PROJECT_SOURCE_DIR}/analysis/phase7/aggregate_multidataset_pilot.py
+            --plotter
+            ${PROJECT_SOURCE_DIR}/analysis/phase7/plot_multidataset_pilot.py
+)
+
+add_test(
+    NAME multi_attr_phase7_runner
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase7_runner.py
+            --runner
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/experiments/run_phase7_multidataset_pilot.sh
+)
+
+add_test(
+    NAME multi_attr_phase7_formal_analysis
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase7_formal_analysis.py
+            --aggregator
+            ${PROJECT_SOURCE_DIR}/analysis/phase7/aggregate_multidataset_formal.py
+            --plotter
+            ${PROJECT_SOURCE_DIR}/analysis/phase7/plot_multidataset_formal.py
+)
+
+add_test(
+    NAME multi_attr_phase7_formal_runner
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase7_formal_runner.py
+            --runner
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/experiments/run_phase7_multidataset_formal.sh
+)
+
+add_test(
+    NAME multi_attr_phase7_formal_data_validation
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase7_formal_data_validation.py
+            --validator
+            ${PROJECT_SOURCE_DIR}/scripts/datasets/validate_multidataset_formal.py
+)
+
+add_test(
+    NAME multi_attr_phase8_scalability_common
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase8_scalability_common.py
+            --module
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/experiments/phase8_scalability_common.py
+)
+
+add_test(
+    NAME multi_attr_prepare_sift_scalability
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_prepare_sift_scalability.py
+            --preparer
+            ${PROJECT_SOURCE_DIR}/scripts/datasets/prepare_sift_scalability.py
+            --split-generator $<TARGET_FILE:generate_dynamic_label_split>
+            --python ${Python3_EXECUTABLE}
+)
+
+add_test(
+    NAME multi_attr_phase8_scalability_workloads
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase8_scalability_workloads.py
+            --preparer
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/experiments/prepare_phase8_scalability_workloads.py
+            --auditor $<TARGET_FILE:audit_distribution_preflight>
+            --generator $<TARGET_FILE:generate_online_dynamic_workload>
+            --split-generator $<TARGET_FILE:generate_dynamic_label_split>
+            --python ${Python3_EXECUTABLE}
+)
+set_tests_properties(multi_attr_phase8_scalability_workloads PROPERTIES TIMEOUT 180)
+
+add_test(
+    NAME multi_attr_phase8_scalability_monitor
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase8_scalability_monitor.py
+            --monitor
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/experiments/monitor_phase8_scalability_process.py
+)
+
+add_test(
+    NAME multi_attr_phase8_scalability_runner
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase8_scalability_runner.py
+            --runner
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/experiments/run_phase8_scalability_formal.py
+)
+
+add_test(
+    NAME multi_attr_phase8_scalability_analysis
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase8_scalability_analysis.py
+            --aggregator
+            ${PROJECT_SOURCE_DIR}/analysis/phase8/aggregate_scalability_formal.py
+            --plotter
+            ${PROJECT_SOURCE_DIR}/analysis/phase8/plot_scalability_formal.py
+            --note-builder
+            ${PROJECT_SOURCE_DIR}/analysis/phase8/build_scalability_complexity_notes.py
+            --runner
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/experiments/run_phase8_scalability_formal.py
+            --source-root ${PROJECT_SOURCE_DIR}
+)
+
+add_test(
+    NAME multi_attr_phase8_step4_reviewer_experiments
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_phase8_step4_reviewer_experiments.py
+            --runner
+            ${PROJECT_SOURCE_DIR}/scripts/multi_attr/experiments/run_phase8_step4_reviewer_experiments.py
+            --aggregator
+            ${PROJECT_SOURCE_DIR}/analysis/phase8/aggregate_step4_reviewer_experiments.py
+            --plotter
+            ${PROJECT_SOURCE_DIR}/analysis/phase8/plot_step4_reviewer_experiments.py
+            --method-app $<TARGET_FILE:run_online_dynamic_method>
+            --promotion-app $<TARGET_FILE:benchmark_cell_dsg_promotion>
 )

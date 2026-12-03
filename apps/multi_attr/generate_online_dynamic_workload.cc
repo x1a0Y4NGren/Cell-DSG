@@ -27,11 +27,13 @@ namespace fs = std::filesystem;
 
 struct Config {
     std::string dataset, data, query, attrs, initial, remaining, split_sidecar;
-    std::string reference_root, output;
+    std::string reference_root, frozen_ranges_root, output;
     std::uint32_t n=0, attr_dim=0, query_num=0, test_count=0, validation_count=0;
     std::uint32_t query_k=0, seed=0, initial_size=0, batch_size=0;
     std::uint32_t max_batches=0;
     std::uint32_t reference_query_count=0;
+    std::string range_reference_mode="verify";
+    std::string range_generation_mode="legacy";
 };
 
 struct VectorShape {
@@ -44,7 +46,10 @@ void Usage(const char *program) {
       << " -dataset NAME -N N -dataset_path DATA -query_path QUERY"
          " -attrs_path ATTR -attr_dim D -initial_labels_path INITIAL"
          " -remaining_labels_path REMAINING -split_sidecar_path SIDECAR"
-         " -reference_ranges_root ROOT -output_dir OUTPUT -query_num Q"
+         " -range_reference_mode verify|generate"
+         " [-range_generation_mode legacy|matched|distribution_matched]"
+         " [-frozen_ranges_root ROOT]"
+         " [-reference_ranges_root ROOT] -output_dir OUTPUT -query_num Q"
          " -test_query_count T -validation_query_count V -query_k K"
          " -seed SEED -initial_size INITIAL_SIZE -batch_size BATCH_SIZE"
          " [-max_batches COUNT] [-reference_query_count COUNT]\n";
@@ -64,13 +69,14 @@ Config Parse(int argc,char **argv) {
     const std::unordered_set<std::string> known{
       "-dataset","-N","-dataset_path","-query_path","-attrs_path","-attr_dim",
       "-initial_labels_path","-remaining_labels_path","-split_sidecar_path",
-      "-reference_ranges_root","-output_dir","-query_num","-test_query_count",
+      "-range_reference_mode","-reference_ranges_root","-output_dir","-query_num","-test_query_count",
+      "-range_generation_mode","-frozen_ranges_root",
       "-validation_query_count","-query_k","-seed","-initial_size","-batch_size",
       "-max_batches","-reference_query_count"};
     const std::unordered_set<std::string> required{
       "-dataset","-N","-dataset_path","-query_path","-attrs_path","-attr_dim",
       "-initial_labels_path","-remaining_labels_path","-split_sidecar_path",
-      "-reference_ranges_root","-output_dir","-query_num","-test_query_count",
+      "-output_dir","-query_num","-test_query_count",
       "-validation_query_count","-query_k","-seed","-initial_size","-batch_size"};
     std::unordered_set<std::string> seen;
     Config c;
@@ -86,6 +92,9 @@ Config Parse(int argc,char **argv) {
         else if(f=="-initial_labels_path")c.initial=v;
         else if(f=="-remaining_labels_path")c.remaining=v;
         else if(f=="-split_sidecar_path")c.split_sidecar=v;
+        else if(f=="-range_reference_mode")c.range_reference_mode=v;
+        else if(f=="-range_generation_mode")c.range_generation_mode=v;
+        else if(f=="-frozen_ranges_root")c.frozen_ranges_root=v;
         else if(f=="-reference_ranges_root")c.reference_root=v;
         else if(f=="-output_dir")c.output=v;
         else if(f=="-query_num")c.query_num=U32(v,f);
@@ -104,6 +113,27 @@ Config Parse(int argc,char **argv) {
        c.test_count+c.validation_count!=c.query_num||c.initial_size>=c.n||
        (c.n-c.initial_size)%c.batch_size)
         throw std::invalid_argument("missing flags or inconsistent dimensions");
+    if(c.range_reference_mode!="verify"&&c.range_reference_mode!="generate")
+        throw std::invalid_argument("-range_reference_mode must be verify or generate");
+    if(c.range_generation_mode!="legacy"&&c.range_generation_mode!="matched"&&
+       c.range_generation_mode!="distribution_matched")
+        throw std::invalid_argument(
+            "-range_generation_mode must be legacy, matched, or distribution_matched");
+    if(c.range_generation_mode!="legacy"&&c.range_reference_mode!="generate")
+        throw std::invalid_argument(
+            "non-legacy range generation requires range_reference_mode=generate");
+    if(c.range_generation_mode=="distribution_matched"&&c.frozen_ranges_root.empty())
+        throw std::invalid_argument(
+            "distribution_matched requires -frozen_ranges_root");
+    if(c.range_generation_mode!="distribution_matched"&&!c.frozen_ranges_root.empty())
+        throw std::invalid_argument(
+            "-frozen_ranges_root is only valid for distribution_matched");
+    if(c.range_reference_mode=="verify"&&c.reference_root.empty())
+        throw std::invalid_argument(
+            "-reference_ranges_root is required in verify mode");
+    if(c.range_reference_mode=="generate"&&!c.reference_root.empty())
+        throw std::invalid_argument(
+            "-reference_ranges_root is forbidden in generate mode");
     if(c.reference_query_count==0)c.reference_query_count=c.test_count;
     if(c.reference_query_count<c.test_count)
         throw std::invalid_argument(
@@ -175,24 +205,63 @@ void Run(const Config&c){
     std::vector<double> ratios(ratio_values.begin(),ratio_values.end());
     std::vector<std::vector<multi_attr::MultiAttributeBounds>> ranges;
     for(std::size_t r=0;r<ratios.size();++r){
-        auto generated=multi_attr::GenerateRanges(
-            attributes,c.query_num,c.query_k,ratios[r],c.seed+offsets[r]);
-        const auto reference=fs::path(c.reference_root)/c.dataset/
-            ("A"+std::to_string(c.attr_dim))/
-            multi_attr::BuildWorkloadFileName(
-              ratios[r],c.query_k,c.test_count,c.n,c.attr_dim,
-              multi_attr::WorkloadFileKind::Ranges);
-        const auto reference_with_full_count=fs::path(c.reference_root)/c.dataset/
-            ("A"+std::to_string(c.attr_dim))/
-            multi_attr::BuildWorkloadFileName(
-              ratios[r],c.query_k,c.reference_query_count,c.n,c.attr_dim,
-              multi_attr::WorkloadFileKind::Ranges);
-        const auto& reference_path =
-            fs::exists(reference) ? reference : reference_with_full_count;
-        const auto old=multi_attr::LoadRanges(reference_path.string(),c.attr_dim);
-        if(old.size()<c.test_count||
-           !std::equal(old.begin(),old.begin()+c.test_count,generated.begin()))
-            throw std::runtime_error("test predicates differ from Phase 5.7/5.8");
+        std::vector<multi_attr::MultiAttributeBounds> generated;
+        if(c.range_generation_mode=="legacy"){
+            generated=multi_attr::GenerateRanges(
+                attributes,c.query_num,c.query_k,ratios[r],c.seed+offsets[r]);
+        } else if(c.range_generation_mode=="matched") {
+            generated=multi_attr::GenerateMatchedSelectivityRanges(
+                attributes,c.query_num,ratios[r],c.seed+offsets[r]);
+        } else {
+            const auto exact_name=multi_attr::BuildWorkloadFileName(
+                ratios[r],c.query_k,c.query_num,c.n,c.attr_dim,
+                multi_attr::WorkloadFileKind::Ranges);
+            const auto reference_name=multi_attr::BuildWorkloadFileName(
+                ratios[r],c.query_k,c.reference_query_count,c.n,c.attr_dim,
+                multi_attr::WorkloadFileKind::Ranges);
+            const auto nested=fs::path(c.frozen_ranges_root)/c.dataset/
+                ("A"+std::to_string(c.attr_dim));
+            const std::array<fs::path,4> candidates{
+                fs::path(c.frozen_ranges_root)/exact_name,
+                nested/exact_name,
+                fs::path(c.frozen_ranges_root)/reference_name,
+                nested/reference_name};
+            auto frozen_path=candidates.front();
+            bool found=false;
+            for(const auto&candidate:candidates){
+                if(fs::exists(candidate)){frozen_path=candidate;found=true;break;}
+            }
+            if(!found)throw std::runtime_error(
+                "frozen RANGE artifact not found for distribution_matched");
+            auto frozen=multi_attr::LoadRanges(frozen_path.string(),c.attr_dim);
+            if(frozen.size()<c.query_num)throw std::runtime_error(
+                "frozen RANGE artifact has too few predicates");
+            frozen.resize(c.query_num);
+            generated=multi_attr::GenerateDistributionMatchedRanges(
+                attributes,frozen,ratios[r],c.seed+offsets[r]);
+            for(std::size_t query=0;query<generated.size();++query)
+                if(generated[query][0]!=frozen[query][0])
+                    throw std::runtime_error(
+                        "distribution_matched modified frozen attr0 bounds");
+        }
+        if(c.range_reference_mode=="verify"){
+            const auto reference=fs::path(c.reference_root)/c.dataset/
+                ("A"+std::to_string(c.attr_dim))/
+                multi_attr::BuildWorkloadFileName(
+                  ratios[r],c.query_k,c.test_count,c.n,c.attr_dim,
+                  multi_attr::WorkloadFileKind::Ranges);
+            const auto reference_with_full_count=fs::path(c.reference_root)/c.dataset/
+                ("A"+std::to_string(c.attr_dim))/
+                multi_attr::BuildWorkloadFileName(
+                  ratios[r],c.query_k,c.reference_query_count,c.n,c.attr_dim,
+                  multi_attr::WorkloadFileKind::Ranges);
+            const auto& reference_path =
+                fs::exists(reference) ? reference : reference_with_full_count;
+            const auto old=multi_attr::LoadRanges(reference_path.string(),c.attr_dim);
+            if(old.size()<c.test_count||
+               !std::equal(old.begin(),old.begin()+c.test_count,generated.begin()))
+                throw std::runtime_error("test predicates differ from Phase 5.7/5.8");
+        }
         ranges.push_back(std::move(generated));
     }
 
@@ -204,12 +273,15 @@ void Run(const Config&c){
         std::chrono::steady_clock::now()-started).count();
 
     fs::create_directories(fs::path(c.output)/"ranges");
+    std::vector<std::string> range_hashes;
+    range_hashes.reserve(ratios.size());
     for(std::size_t r=0;r<ratios.size();++r){
         const auto name=multi_attr::BuildWorkloadFileName(
             ratios[r],c.query_k,c.query_num,c.n,c.attr_dim,
             multi_attr::WorkloadFileKind::Ranges);
-        multi_attr::SaveRanges((fs::path(c.output)/"ranges"/name).string(),
-                               ranges[r],c.attr_dim);
+        const auto range_path=fs::path(c.output)/"ranges"/name;
+        multi_attr::SaveRanges(range_path.string(),ranges[r],c.attr_dim);
+        range_hashes.push_back(multi_attr::Sha256File(range_path.string()));
     }
     const auto gt=fs::path(c.output)/"online_groundtruth.odgt";
     multi_attr::SaveOnlineGroundTruth(gt.string(),artifact);
@@ -225,25 +297,73 @@ void Run(const Config&c){
     }
     multi_attr::ValidateOnlineGroundTruth(loaded,points,attributes,prefixes,bounds);
 
+    const auto test_ids=multi_attr::OnlineQueryIds(
+        query_split,multi_attr::OnlineQueryPartition::Test);
+    const auto validation_ids=multi_attr::OnlineQueryIds(
+        query_split,multi_attr::OnlineQueryPartition::Validation);
+    const auto write_ids=[](std::ostream&output,
+                            const std::vector<std::uint32_t>&ids){
+        output<<"[";
+        for(std::size_t index=0;index<ids.size();++index){
+            if(index)output<<", ";
+            output<<ids[index];
+        }
+        output<<"]";
+    };
     std::ofstream split_json(fs::path(c.output)/"query_split.json");
     split_json<<"{\n  \"test_begin\": 0,\n  \"test_end\": "<<c.test_count
       <<",\n  \"validation_begin\": "<<c.test_count
-      <<",\n  \"validation_end\": "<<c.query_num<<"\n}\n";
+      <<",\n  \"validation_end\": "<<c.query_num
+      <<",\n  \"test_query_ids\": ";
+    write_ids(split_json,test_ids);
+    split_json<<",\n  \"validation_query_ids\": ";
+    write_ids(split_json,validation_ids);
+    split_json<<"\n}\n";
     std::ofstream manifest(fs::path(c.output)/"workload_manifest.json");
-    manifest<<"{\n  \"format_version\": 1,\n  \"point_count\": "<<c.n
+    manifest<<"{\n  \"format_version\": 2,\n  \"dataset\": \""<<c.dataset
+      <<"\",\n  \"range_reference_mode\": \""<<c.range_reference_mode
+      <<(c.range_generation_mode=="legacy" ? "" :
+         "\",\n  \"range_generation_mode\": \""+c.range_generation_mode)
+      <<"\",\n  \"point_count\": "<<c.n
       <<",\n  \"vector_dim\": "<<data_shape.dim
       <<",\n  \"query_file_count\": "<<query_shape.count
       <<",\n  \"used_query_count\": "<<c.query_num
       <<",\n  \"active_final_size\": "<<active_final
       <<",\n  \"batch_count\": "<<batches.size()
       <<",\n  \"seed\": "<<c.seed
+      <<",\n  \"groundtruth_time_ms\": ";
+    manifest<<std::setprecision(12)<<elapsed
       <<",\n  \"dataset_sha256\": \""<<multi_attr::Sha256File(c.data)
       <<"\",\n  \"query_sha256\": \""<<multi_attr::Sha256File(c.query)
       <<"\",\n  \"attrs_sha256\": \""<<multi_attr::Sha256File(c.attrs)
       <<"\",\n  \"initial_sha256\": \""<<multi_attr::Sha256File(c.initial)
       <<"\",\n  \"remaining_sha256\": \""<<multi_attr::Sha256File(c.remaining)
       <<"\",\n  \"groundtruth_sha256\": \""<<multi_attr::Sha256File(gt.string())
-      <<"\"\n}\n";
+      <<"\",\n";
+    if(c.range_generation_mode!="legacy"){
+        manifest<<"  \"eligible_count_summary\": {\n";
+        for(std::size_t ratio_index=0;ratio_index<ratios.size();++ratio_index){
+            std::size_t minimum=attributes.size(),maximum=0U;
+            for(const auto&range:ranges[ratio_index]){
+                const auto count=multi_attr::CountEligible(attributes,range);
+                minimum=std::min(minimum,count);maximum=std::max(maximum,count);
+            }
+            manifest<<"    \""<<std::fixed<<std::setprecision(2)
+              <<ratios[ratio_index]<<"\": {\"min\": "<<minimum
+              <<", \"max\": "<<maximum<<"}"
+              <<(ratio_index+1U==ratios.size()?"\n":",\n");
+        }
+        manifest<<"  },\n";
+    }
+    manifest<<"  \"test_query_ids\": ";
+    write_ids(manifest,test_ids);
+    manifest<<",\n  \"validation_query_ids\": ";
+    write_ids(manifest,validation_ids);
+    manifest<<",\n  \"range_sha256\": {\n"
+      <<"    \"0.01\": \""<<range_hashes[0]<<"\",\n"
+      <<"    \"0.08\": \""<<range_hashes[1]<<"\",\n"
+      <<"    \"0.64\": \""<<range_hashes[2]<<"\"\n"
+      <<"  }\n}\n";
     std::cout<<std::fixed<<std::setprecision(3)
       <<"[Phase61Workload][Build] GroundTruthTimeMs="<<elapsed
       <<" PrefixCount="<<artifact.prefix_sizes.size()

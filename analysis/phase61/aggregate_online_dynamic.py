@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import math
 import re
 import statistics
@@ -18,6 +19,8 @@ QUERY_METRICS = (
     "avg_candidate_count", "avg_returned_count", "visible_data_ratio",
     "freshness_loss", "current_gt_new_item_fraction",
     "new_item_hit_ratio", "delta_scanned_labels", "delta_scan_time_ms",
+    "avg_candidates", "candidates_p50", "candidates_p90",
+    "avg_touched_cells", "touched_cells_p50", "touched_cells_p90",
 )
 MAINTENANCE_METRICS = (
     "insert_time_ms", "rebuild_time_ms", "delta_append_time_ms",
@@ -25,6 +28,17 @@ MAINTENANCE_METRICS = (
 )
 STAT_NAMES = ("count", "min", "max", "median", "mean", "std", "cv",
               "q1", "q3", "iqr")
+CELL_DIAGNOSTIC_METRICS = (
+    "total_cells", "non_empty_cells", "dsg_cells", "exact_list_cells",
+    "average_cell_size", "minimum_cell_size", "maximum_cell_size",
+    "cell_size_p50", "cell_size_p90", "cell_size_p99",
+    "brute_to_dsg_transition_count", "index_size_bytes",
+    "indexed_label_count",
+)
+CELL_OCCUPANCY_FIELDS = [
+    "method", "repeat", "batch_index", "current_size", "cell_id",
+    "cell_size", "representation",
+]
 
 
 def parse_number(text: str) -> float | None:
@@ -134,6 +148,45 @@ def aggregate_cumulative_maintenance(rows: list[dict]) -> list[dict]:
     return output
 
 
+def aggregate_cell_diagnostics(rows: list[dict]) -> list[dict]:
+    grouped = defaultdict(list)
+    for row in rows:
+        if row["record_type"] == "cell_diagnostics":
+            grouped[(row["method"], row["batch_index"], row["current_size"])].append(row)
+    output = []
+    for key, group in sorted(grouped.items()):
+        record = dict(zip(("method", "batch_index", "current_size"), key))
+        for metric in CELL_DIAGNOSTIC_METRICS:
+            values = [parse_number(row[metric]) for row in group]
+            for stat_name, value in stats([item for item in values if item is not None]).items():
+                record[f"{metric}_{stat_name}"] = value
+        output.append(record)
+    return output
+
+
+def cell_occupancy_rows(rows: list[dict]) -> list[dict]:
+    diagnostics = [row for row in rows if row["record_type"] == "cell_diagnostics"]
+    final_batch = defaultdict(int)
+    for row in diagnostics:
+        key = (row["method"], row["repeat"])
+        final_batch[key] = max(final_batch[key], int(row["batch_index"]))
+    output = []
+    for row in diagnostics:
+        batch = int(row["batch_index"])
+        if batch not in (0, final_batch[(row["method"], row["repeat"])]):
+            continue
+        occupancy = json.loads(row["cell_occupancy"])
+        for cell in occupancy:
+            output.append({
+                "method": row["method"], "repeat": row["repeat"],
+                "batch_index": row["batch_index"],
+                "current_size": row["current_size"],
+                "cell_id": cell["cell_id"], "cell_size": cell["cell_size"],
+                "representation": cell["representation"],
+            })
+    return output
+
+
 def elapsed_seconds(text: str) -> float:
     parts = text.split(":")
     if len(parts) == 2:
@@ -239,6 +292,21 @@ def run(result_dir: Path) -> None:
         write_rows(output / "resource_summary.csv", [], ["method"])
     costs = aggregate_costs(raw)
     write_rows(output / "cost_summary.csv", costs, list(costs[0]))
+    cell_diagnostics = aggregate_cell_diagnostics(raw)
+    if cell_diagnostics:
+        write_rows(
+            output / "cell_diagnostics.csv", cell_diagnostics,
+            list(cell_diagnostics[0]),
+        )
+    else:
+        write_rows(
+            output / "cell_diagnostics.csv", [],
+            ["method", "batch_index", "current_size"],
+        )
+    occupancy = cell_occupancy_rows(raw)
+    write_rows(
+        output / "cell_occupancy.csv", occupancy, CELL_OCCUPANCY_FIELDS
+    )
     quality_fields = [
         field for field in query_fields
         if field in (

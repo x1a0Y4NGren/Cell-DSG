@@ -47,6 +47,29 @@ struct CellDsgInsertResult {
     bool brute_to_dsg_transition = false;
 };
 
+struct CellDsgCellOccupancy {
+    std::uint64_t cell_id = 0U;
+    std::size_t cell_size = 0U;
+    std::string representation;
+};
+
+struct CellDsgDiagnostics {
+    std::uint64_t total_cells = 0U;
+    std::size_t non_empty_cells = 0U;
+    std::size_t dsg_cells = 0U;
+    std::size_t exact_list_cells = 0U;
+    double average_cell_size = 0.0;
+    std::size_t minimum_cell_size = 0U;
+    std::size_t maximum_cell_size = 0U;
+    double cell_size_p50 = 0.0;
+    double cell_size_p90 = 0.0;
+    double cell_size_p99 = 0.0;
+    std::size_t brute_to_dsg_transition_count = 0U;
+    std::uintmax_t index_size_bytes = 0U;
+    std::size_t indexed_label_count = 0U;
+    std::vector<CellDsgCellOccupancy> cell_occupancy;
+};
+
 class CellDSGIndex {
 public:
     ~CellDSGIndex();
@@ -91,6 +114,8 @@ public:
                                std::size_t query_k,
                                std::size_t candidate_pool_size,
                                std::size_t search_ef);
+
+    CellDsgDiagnostics diagnostics() const;
 
     const CellDsgMetadata &metadata() const noexcept;
     const std::vector<int> &results() const noexcept;

@@ -18,6 +18,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -323,6 +324,291 @@ std::vector<MultiAttributeBounds> GenerateRanges(
                 "full attribute domains contain fewer than topk labels");
         }
         ranges.push_back(std::move(candidate));
+    }
+    return ranges;
+}
+
+std::vector<MultiAttributeBounds> GenerateMatchedSelectivityRanges(
+    const AttributeStore &attributes,
+    std::uint32_t query_count,
+    double target_joint_ratio,
+    std::uint32_t seed) {
+    if (attributes.dim() < 2U || attributes.size() == 0U) {
+        throw std::runtime_error(
+            "matched range generation requires non-empty multi-attribute data");
+    }
+    if (!IsFiniteRatio(target_joint_ratio) || target_joint_ratio <= 0.0 ||
+        target_joint_ratio > 1.0) {
+        throw std::runtime_error("target joint ratio must be in (0, 1]");
+    }
+    for (std::size_t label = 0; label < attributes.size(); ++label) {
+        if (attributes.get(label, 0U) != static_cast<std::int32_t>(label)) {
+            throw std::runtime_error(
+                "matched range generation requires attr0=label");
+        }
+    }
+
+    const auto target_count = std::clamp<std::size_t>(
+        static_cast<std::size_t>(std::llround(
+            target_joint_ratio * static_cast<double>(attributes.size()))),
+        1U, attributes.size());
+    MultiAttributeBounds domains(
+        attributes.dim(),
+        {std::numeric_limits<std::int32_t>::max(),
+         std::numeric_limits<std::int32_t>::min()});
+    std::vector<std::vector<std::int32_t>> sorted_secondary(attributes.dim());
+    for (std::uint32_t dimension = 1U; dimension < attributes.dim(); ++dimension) {
+        sorted_secondary[dimension].reserve(attributes.size());
+    }
+    for (std::size_t label = 0; label < attributes.size(); ++label) {
+        for (std::uint32_t dimension = 0U; dimension < attributes.dim();
+             ++dimension) {
+            const auto value = attributes.get(label, dimension);
+            domains[dimension].first = std::min(domains[dimension].first, value);
+            domains[dimension].second = std::max(domains[dimension].second, value);
+            if (dimension > 0U) {
+                sorted_secondary[dimension].push_back(value);
+            }
+        }
+    }
+    for (std::uint32_t dimension = 1U; dimension < attributes.dim(); ++dimension) {
+        std::sort(sorted_secondary[dimension].begin(),
+                  sorted_secondary[dimension].end());
+    }
+
+    std::mt19937 generator(seed);
+    std::vector<MultiAttributeBounds> ranges;
+    ranges.reserve(query_count);
+    for (std::uint32_t query = 0U; query < query_count; ++query) {
+        auto bounds = domains;
+        std::vector<std::size_t> eligible;
+        const auto collect_eligible = [&] {
+            eligible.clear();
+            for (std::size_t label = 0; label < attributes.size(); ++label) {
+                bool satisfies_secondary = true;
+                for (std::uint32_t dimension = 1U;
+                     dimension < attributes.dim(); ++dimension) {
+                    const auto value = attributes.get(label, dimension);
+                    satisfies_secondary &=
+                        value >= bounds[dimension].first &&
+                        value <= bounds[dimension].second;
+                }
+                if (satisfies_secondary) {
+                    eligible.push_back(label);
+                }
+            }
+        };
+        const auto marginal_ratio = std::pow(
+            target_joint_ratio,
+            1.0 / static_cast<double>(attributes.dim() - 1U));
+        const auto marginal_count = std::clamp<std::size_t>(
+            static_cast<std::size_t>(std::ceil(
+                marginal_ratio * static_cast<double>(attributes.size()))),
+            target_count, attributes.size() - 1U);
+        bool found = false;
+        for (std::uint32_t attempt = 0U; attempt < 256U && !found; ++attempt) {
+            bounds = domains;
+            for (std::uint32_t dimension = 1U;
+                 dimension < attributes.dim(); ++dimension) {
+                std::uniform_int_distribution<std::size_t> window_distribution(
+                    0U, attributes.size() - marginal_count);
+                const auto start = window_distribution(generator);
+                bounds[dimension] = {
+                    sorted_secondary[dimension][start],
+                    sorted_secondary[dimension][start + marginal_count - 1U]};
+            }
+            collect_eligible();
+            found = eligible.size() >= target_count &&
+                    std::all_of(
+                        bounds.begin() + 1, bounds.end(),
+                        [&domains, dimension = std::size_t{1U}](
+                            const AttributeBound &bound) mutable {
+                            return bound != domains[dimension++];
+                        });
+        }
+        if (!found) {
+            bounds = domains;
+            for (std::uint32_t dimension = 1U;
+                 dimension < attributes.dim(); ++dimension) {
+                const auto &ordered = sorted_secondary[dimension];
+                const auto next_min = std::upper_bound(
+                    ordered.begin(), ordered.end(), ordered.front());
+                const auto previous_max = std::lower_bound(
+                    ordered.begin(), ordered.end(), ordered.back());
+                if (next_min == ordered.end() || previous_max == ordered.begin()) {
+                    throw std::runtime_error(
+                        "secondary attribute cannot form a restrictive interval");
+                }
+                const auto minimum_count = static_cast<std::size_t>(
+                    next_min - ordered.begin());
+                const auto maximum_count = static_cast<std::size_t>(
+                    ordered.end() - previous_max);
+                if (minimum_count <= maximum_count) {
+                    bounds[dimension].first = *next_min;
+                } else {
+                    bounds[dimension].second = *(previous_max - 1);
+                }
+            }
+            collect_eligible();
+            found = eligible.size() >= target_count;
+        }
+        if (!found) {
+            throw std::runtime_error(
+                "empirical secondary conjunction has insufficient eligible labels");
+        }
+        std::uniform_int_distribution<std::size_t> label_window_distribution(
+            0U, eligible.size() - target_count);
+        const auto label_start = label_window_distribution(generator);
+        bounds[0U] = {
+            static_cast<std::int32_t>(eligible[label_start]),
+            static_cast<std::int32_t>(
+                eligible[label_start + target_count - 1U])};
+        if (CountEligible(attributes, bounds) != target_count) {
+            throw std::runtime_error(
+                "matched range failed empirical eligible-count verification");
+        }
+        ranges.push_back(std::move(bounds));
+    }
+    return ranges;
+}
+
+std::vector<MultiAttributeBounds> GenerateDistributionMatchedRanges(
+    const AttributeStore &attributes,
+    const std::vector<MultiAttributeBounds> &frozen_primary_ranges,
+    double target_joint_ratio,
+    std::uint32_t seed) {
+    if (attributes.dim() != 3U || attributes.size() == 0U) {
+        throw std::runtime_error(
+            "distribution-matched generation requires non-empty A3 attributes");
+    }
+    if (frozen_primary_ranges.empty()) {
+        throw std::runtime_error(
+            "distribution-matched generation requires frozen ranges");
+    }
+    if (!IsFiniteRatio(target_joint_ratio) || target_joint_ratio <= 0.0 ||
+        target_joint_ratio > 1.0) {
+        throw std::runtime_error("target joint ratio must be in (0, 1]");
+    }
+    for (std::size_t label = 0U; label < attributes.size(); ++label) {
+        if (attributes.get(label, 0U) != static_cast<std::int32_t>(label)) {
+            throw std::runtime_error(
+                "distribution-matched generation requires attr0=label");
+        }
+    }
+
+    const auto target_count = std::clamp<std::size_t>(
+        static_cast<std::size_t>(std::llround(
+            target_joint_ratio * static_cast<double>(attributes.size()))),
+        1U, attributes.size());
+    std::mt19937 generator(seed);
+    std::vector<MultiAttributeBounds> ranges;
+    ranges.reserve(frozen_primary_ranges.size());
+    for (const auto &frozen : frozen_primary_ranges) {
+        if (frozen.size() != attributes.dim()) {
+            throw std::invalid_argument(
+                "frozen range dimension does not match the attribute store");
+        }
+        for (const auto &bound : frozen) {
+            if (bound.first > bound.second) {
+                throw std::invalid_argument(
+                    "frozen range lower bound exceeds upper bound");
+            }
+        }
+        const auto lower_label = std::max<std::int64_t>(0, frozen[0U].first);
+        const auto upper_label = std::min<std::int64_t>(
+            static_cast<std::int64_t>(attributes.size()) - 1,
+            frozen[0U].second);
+        if (lower_label > upper_label) {
+            throw std::runtime_error(
+                "frozen attr0 range contains no valid labels");
+        }
+        const auto primary_count = static_cast<std::size_t>(
+            upper_label - lower_label + 1);
+        std::vector<std::int32_t> sorted_a1;
+        sorted_a1.reserve(primary_count);
+        for (auto label = lower_label; label <= upper_label; ++label) {
+            sorted_a1.push_back(attributes.get(
+                static_cast<std::size_t>(label), 1U));
+        }
+        std::sort(sorted_a1.begin(), sorted_a1.end());
+
+        const auto marginal_fraction = std::sqrt(std::min(
+            1.0, static_cast<double>(target_count) /
+                     static_cast<double>(primary_count)));
+        const auto marginal_count = std::clamp<std::size_t>(
+            static_cast<std::size_t>(std::llround(
+                marginal_fraction * static_cast<double>(primary_count))),
+            1U, primary_count);
+        std::uniform_int_distribution<std::size_t> start_distribution(
+            0U, primary_count - marginal_count);
+        const auto start = start_distribution(generator);
+
+        auto bounds = frozen;
+        bounds[1U] = {
+            sorted_a1[start], sorted_a1[start + marginal_count - 1U]};
+        std::vector<std::int32_t> sorted_a2;
+        sorted_a2.reserve(primary_count);
+        for (auto label = lower_label; label <= upper_label; ++label) {
+            const auto a1 = attributes.get(static_cast<std::size_t>(label), 1U);
+            if (a1 >= bounds[1U].first && a1 <= bounds[1U].second) {
+                sorted_a2.push_back(
+                    attributes.get(static_cast<std::size_t>(label), 2U));
+            }
+        }
+        if (sorted_a2.empty()) {
+            throw std::runtime_error(
+                "distribution-matched a1 interval contains no labels");
+        }
+        std::sort(sorted_a2.begin(), sorted_a2.end());
+        std::vector<std::pair<std::int32_t, std::size_t>> masses;
+        for (const auto value : sorted_a2) {
+            if (masses.empty() || masses.back().first != value) {
+                masses.emplace_back(value, 1U);
+            } else {
+                ++masses.back().second;
+            }
+        }
+
+        struct Candidate {
+            std::size_t error = std::numeric_limits<std::size_t>::max();
+            std::int64_t width = std::numeric_limits<std::int64_t>::max();
+            std::int32_t lower = 0;
+            std::int32_t upper = 0;
+            std::size_t count = 0U;
+        } best;
+        const auto consider = [&](std::size_t left, std::size_t right,
+                                  std::size_t count) {
+            if (left > right || right >= masses.size()) return;
+            const auto error = count > target_count
+                ? count - target_count : target_count - count;
+            const auto width = static_cast<std::int64_t>(masses[right].first) -
+                               static_cast<std::int64_t>(masses[left].first) + 1;
+            if (std::tie(error, width, masses[left].first, masses[right].first) <
+                std::tie(best.error, best.width, best.lower, best.upper)) {
+                best = {error, width, masses[left].first, masses[right].first,
+                        count};
+            }
+        };
+        std::size_t left = 0U;
+        std::size_t count = 0U;
+        for (std::size_t right = 0U; right < masses.size(); ++right) {
+            count += masses[right].second;
+            while (left <= right && count > target_count) {
+                consider(left, right, count);
+                count -= masses[left++].second;
+            }
+            if (left <= right) consider(left, right, count);
+        }
+        if (best.error == std::numeric_limits<std::size_t>::max()) {
+            throw std::runtime_error(
+                "distribution-matched a2 interval search failed");
+        }
+        bounds[2U] = {best.lower, best.upper};
+        if (CountEligible(attributes, bounds) != best.count) {
+            throw std::runtime_error(
+                "distribution-matched eligible-count verification failed");
+        }
+        ranges.push_back(std::move(bounds));
     }
     return ranges;
 }

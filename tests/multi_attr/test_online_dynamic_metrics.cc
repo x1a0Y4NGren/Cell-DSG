@@ -27,6 +27,25 @@ void ExpectInvalidArgument(Callable &&callable) {
 }  // namespace
 
 int main() {
+    const auto singleton = multi_attr::SummarizeCounts({1U});
+    assert(Near(singleton.mean, 1.0));
+    assert(Near(singleton.p50, 1.0));
+    assert(Near(singleton.p90, 1.0));
+    assert(Near(singleton.p99, 1.0));
+
+    const auto even = multi_attr::SummarizeCounts({1U, 2U, 3U, 4U});
+    assert(Near(even.mean, 2.5));
+    assert(Near(even.p50, 2.5));
+    assert(Near(even.p90, 3.7));
+    assert(Near(even.p99, 3.97));
+
+    const auto skewed = multi_attr::SummarizeCounts({0U, 0U, 10U, 10U, 100U});
+    assert(Near(skewed.mean, 24.0));
+    assert(Near(skewed.p50, 10.0));
+    assert(Near(skewed.p90, 64.0));
+    assert(Near(skewed.p99, 96.4));
+    ExpectInvalidArgument([] { (void)multi_attr::SummarizeCounts({}); });
+
     const std::vector<int> current_truth{1, 2, 3, 4};
     const std::vector<int> result{1, 3, 9};
     assert(Near(multi_attr::RecallAtKChecked(current_truth, result, 4U), 0.5));

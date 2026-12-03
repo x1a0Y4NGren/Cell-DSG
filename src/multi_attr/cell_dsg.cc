@@ -1,5 +1,7 @@
 #include "multi_attr/cell_dsg.h"
 
+#include "multi_attr/online_dynamic.h"
+
 #if defined(CELL_DSG_ENABLE_TEST_HOOKS)
 #include "cell_dsg_test_hooks.h"
 #endif
@@ -1044,6 +1046,53 @@ CellDsgSearchResult CellDSGIndex::search(
     impl_->last_touched_cells = result.touched_cells;
     impl_->last_candidate_count = result.candidate_count;
     return result;
+}
+
+CellDsgDiagnostics CellDSGIndex::diagnostics() const {
+    CellDsgDiagnostics diagnostics;
+    diagnostics.total_cells = impl_->metadata.total_cells;
+    diagnostics.brute_to_dsg_transition_count =
+        impl_->brute_to_dsg_transition_count;
+    diagnostics.index_size_bytes = impl_->index_size_bytes;
+    diagnostics.indexed_label_count = impl_->indexed_label_count;
+    diagnostics.cell_occupancy.reserve(
+        static_cast<std::size_t>(impl_->metadata.total_cells));
+    std::vector<std::size_t> sizes;
+    sizes.reserve(static_cast<std::size_t>(impl_->metadata.total_cells));
+    for (std::uint64_t cell_id = 0U;
+         cell_id < impl_->metadata.total_cells; ++cell_id) {
+        const auto found = impl_->cells.find(cell_id);
+        if (found == impl_->cells.end()) {
+            diagnostics.cell_occupancy.push_back(
+                {cell_id, 0U, "empty"});
+            sizes.push_back(0U);
+            continue;
+        }
+        const auto cell_size = found->second.labels.size();
+        if (cell_size == 0U) {
+            throw std::runtime_error("runtime Cell-DSG cell is empty");
+        }
+        ++diagnostics.non_empty_cells;
+        const bool is_dsg = found->second.backend == CellBackend::Dsg;
+        diagnostics.dsg_cells += is_dsg ? 1U : 0U;
+        diagnostics.exact_list_cells += is_dsg ? 0U : 1U;
+        diagnostics.cell_occupancy.push_back(
+            {cell_id, cell_size, is_dsg ? "dsg" : "exact_list"});
+        sizes.push_back(cell_size);
+    }
+    if (sizes.empty()) {
+        throw std::runtime_error("Cell-DSG has no logical cells");
+    }
+    const auto summarized = SummarizeCounts(sizes);
+    diagnostics.average_cell_size = summarized.mean;
+    diagnostics.minimum_cell_size =
+        *std::min_element(sizes.begin(), sizes.end());
+    diagnostics.maximum_cell_size =
+        *std::max_element(sizes.begin(), sizes.end());
+    diagnostics.cell_size_p50 = summarized.p50;
+    diagnostics.cell_size_p90 = summarized.p90;
+    diagnostics.cell_size_p99 = summarized.p99;
+    return diagnostics;
 }
 
 const CellDsgMetadata &CellDSGIndex::metadata() const noexcept {

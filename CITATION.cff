@@ -11,3 +11,21 @@ authors:
 
 repository-code: "https://github.com/x1a0Y4NGren/Cell-DSG"
 license: MIT
+
+preferred-citation:
+  type: conference-paper
+  title: "Efficient Indexing for Multi-Attribute Range-Filtered Approximate Nearest Neighbor Search"
+  authors:
+    - family-names: Yang
+      given-names: Chengde
+    - family-names: Xu
+      given-names: Wenjian
+    - family-names: Zhang
+      given-names: Lei
+  collection-title: "2026 6th International Conference on Electronic Information Engineering and Computer Technology (EIECT)"
+  publisher:
+    name: IEEE
+  year: 2026
+  start: 1217
+  end: 1220
+  doi: "10.1109/EIECT71327.2026.11771819"

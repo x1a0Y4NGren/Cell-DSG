@@ -33,7 +33,28 @@ The smoke test uses 64 synthetic points. Table I uses squared L2 distance, three
 
 ### DEEP-100K
 
-Obtain the DEEP base and query vectors from the [dataset provider](https://research.yandex.com/blog/benchmarks-for-billion-scale-similarity-search). Prepare the first 100,000 base vectors (96 dimensions) and the query vectors in the [binary vector format](../data-formats.md). The source note records the exact historical input hashes.
+Obtain the DEEP vectors from the [dataset provider](https://research.yandex.com/blog/benchmarks-for-billion-scale-similarity-search). The historical run used the first 100,000 rows of `base.10M.fbin` and the original `query.public.10K.fbin`. Both use the [binary vector format](../data-formats.md). Set the copied template's `DATASET_PATH` to the prepared prefix and `QUERY_PATH` to the query file. This command prepares the base prefix without loading the rest of the file.
+
+```bash
+python3 - /path/to/base.10M.fbin /path/to/deep-100k.fbin <<'PY'
+import struct
+import sys
+
+with open(sys.argv[1], "rb") as source:
+    count, dimensions = struct.unpack("<II", source.read(8))
+    if count < 100000 or dimensions != 96:
+        raise ValueError("expected a DEEP base with at least 100,000 96D vectors")
+    byte_count = 100000 * dimensions * 4
+    vectors = source.read(byte_count)
+    if len(vectors) != byte_count:
+        raise ValueError("truncated DEEP base")
+with open(sys.argv[2], "xb") as prefix:
+    prefix.write(struct.pack("<II", 100000, dimensions))
+    prefix.write(vectors)
+PY
+```
+
+Verify both files against the [historical input hashes](sources.md#table-i).
 
 Copy [the DEEP template](../../configs/paper_deep100k.env.example) to `$EXP_ROOT/deep.env`. Fill in its data, query, attribute, split, ground-truth and output paths. `RESULT_ROOT` must be a new path. Load the template and prepare the remaining inputs as follows.
 

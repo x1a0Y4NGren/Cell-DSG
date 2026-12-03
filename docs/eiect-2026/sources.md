@@ -31,6 +31,7 @@ The figure export follows `figure_v4_data_manifest.json`, which documents the va
 
 | Historical file | SHA-256 |
 | --- | --- |
+| `paper_ready_numbers.csv` | `e3f1b685491e17823890582d715f0493639920ff032dae6520a810e9517132b6` |
 | `figure_v4_data_manifest.json` | `76a23a309669ac416111fe29b29300ae20073ab99395385e5ab90fdb43e7746e` |
 | `figures/fig_revision_evidence.pdf` | `66e24e6d479ea6a5d31d64505b75d24f61d5f665075982f237d66044f6345695` |
 | `phase8-distribution-formal-001/checksums.json` | `cf52ac0df0a90f965e39d32abd4685abef9a607d3de121af34dc892fd0ee00c0` |

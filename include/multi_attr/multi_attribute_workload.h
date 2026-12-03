@@ -43,6 +43,16 @@ std::vector<MultiAttributeBounds> GenerateRanges(
     std::uint32_t topk,
     double target_joint_ratio,
     std::uint32_t seed);
+std::vector<MultiAttributeBounds> GenerateMatchedSelectivityRanges(
+    const AttributeStore &attributes,
+    std::uint32_t query_count,
+    double target_joint_ratio,
+    std::uint32_t seed);
+std::vector<MultiAttributeBounds> GenerateDistributionMatchedRanges(
+    const AttributeStore &attributes,
+    const std::vector<MultiAttributeBounds> &frozen_primary_ranges,
+    double target_joint_ratio,
+    std::uint32_t seed);
 MultiAttributeWorkload BuildExactWorkload(
     const FlatVectors<float> &points,
     const FlatVectors<float> &queries,

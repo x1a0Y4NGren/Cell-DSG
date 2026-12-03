@@ -168,6 +168,31 @@ OnlineQuerySplit BuildOnlineQuerySplit(std::uint32_t available_queries,
     return {0U, test_count, test_count, test_count + validation_count};
 }
 
+std::vector<std::uint32_t> OnlineQueryIds(
+    const OnlineQuerySplit &split,
+    OnlineQueryPartition partition) {
+    std::uint32_t begin = 0U;
+    std::uint32_t end = 0U;
+    if (partition == OnlineQueryPartition::Test) {
+        begin = split.test_begin;
+        end = split.test_end;
+    } else if (partition == OnlineQueryPartition::Validation) {
+        begin = split.validation_begin;
+        end = split.validation_end;
+    } else {
+        throw std::invalid_argument("unknown online query partition");
+    }
+    if (begin >= end || split.test_end > split.validation_begin) {
+        throw std::invalid_argument("online query split is invalid");
+    }
+    std::vector<std::uint32_t> ids;
+    ids.reserve(static_cast<std::size_t>(end - begin));
+    for (auto query_id = begin; query_id < end; ++query_id) {
+        ids.push_back(query_id);
+    }
+    return ids;
+}
+
 OnlineExactSearchResult ExactTopKForLabelsChecked(
     const FlatVectors<float> &points,
     const float *query,

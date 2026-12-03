@@ -42,6 +42,28 @@ std::unordered_set<int> UniqueLabels(const std::vector<int> &labels,
 
 }  // namespace
 
+DistributionSummary SummarizeCounts(std::vector<std::size_t> values) {
+    if (values.empty()) {
+        throw std::invalid_argument("cannot summarize an empty count distribution");
+    }
+    std::sort(values.begin(), values.end());
+    double sum = 0.0;
+    for (const auto value : values) {
+        sum += static_cast<double>(value);
+    }
+    const auto quantile = [&values](double probability) {
+        const double position =
+            static_cast<double>(values.size() - 1U) * probability;
+        const auto lower = static_cast<std::size_t>(std::floor(position));
+        const auto upper = static_cast<std::size_t>(std::ceil(position));
+        const double fraction = position - static_cast<double>(lower);
+        return static_cast<double>(values[lower]) * (1.0 - fraction) +
+               static_cast<double>(values[upper]) * fraction;
+    };
+    return {sum / static_cast<double>(values.size()), quantile(0.50),
+            quantile(0.90), quantile(0.99)};
+}
+
 OnlineCheckpointSchedule BuildOnlineCheckpointSchedule(
     std::size_t initial_size,
     std::size_t batch_size,

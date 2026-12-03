@@ -4,6 +4,8 @@ Cell-DSG is a research implementation for incremental multi-attribute range-filt
 
 This implementation is **insertion-only**. It does not provide deletion, concurrent query/update guarantees, dynamic cell split/merge, adaptive repartitioning, or cross-cell graph edges. The paper workload performs updates and queries sequentially.
 
+**EIECT 2026 paper:** [Efficient Indexing for Multi-Attribute Range-Filtered Approximate Nearest Neighbor Search](https://doi.org/10.1109/EIECT71327.2026.11771819), Chengde Yang, Wenjian Xu, and Lei Zhang, pp. 1217–1220. See the [experiment guide](docs/eiect-2026/README.md) for the paper's workloads, commands, and archived result summaries.
+
 ## Method
 
 For three attributes `(a_0, a_1, a_2)`, Cell-DSG uses `a_0` as the ordered primary attribute inside each local DSG and partitions `(a_1, a_2)` into `S x S` logical cells. Cell IDs use mixed-radix encoding; only non-empty cells are stored. Small cells remain exact lists until an insertion reaches `min_cell_size`, when that cell is promoted once to a DSG. Metadata records the logical layout, non-empty cells, per-cell representation, and `indexed_label_count` needed for static and dynamic loading.
@@ -13,7 +15,7 @@ For three attributes `(a_0, a_1, a_2)`, Cell-DSG uses `a_0` as the ordered prima
 - `include/`, `src/`: DSG, Cell-DSG, workload, metadata, baseline, and utility libraries.
 - `apps/`: static, dynamic, baseline, ground-truth, tuning, and unified online-dynamic CLIs.
 - `scripts/`: deterministic toy data, build/smoke helpers, experiment runners, and collectors.
-- `analysis/phase61/`: formal online-dynamic aggregation and plotting scripts.
+- `analysis/`: aggregation and plotting scripts for the paper workloads.
 - `configs/`: reproducibility configuration templates with no machine-local paths.
 - `tests/`: C++ unit tests and Python CLI/runner/collector tests.
 - `third_party/hnswlib/`: embedded hnswlib-derived headers and Apache-2.0 license.
@@ -22,10 +24,10 @@ For three attributes `(a_0, a_1, a_2)`, Cell-DSG uses `a_0` as the ordered prima
 
 - A C++17 compiler with OpenMP support.
 - CMake 3.16 or newer.
-- Python 3.8 or newer (standard library for the smoke test).
+- Python 3.9 or newer. The smoke test uses the standard library.
 - Bash for runners and the smoke workflow.
 - `/usr/bin/time` for the formal online-dynamic runner.
-- Matplotlib only when formal plot generation is enabled.
+- NumPy for the distribution and shared-workload tooling. Matplotlib is used to generate experiment plots.
 
 ### WSL / Ubuntu
 
@@ -36,7 +38,7 @@ sudo apt install -y build-essential cmake python3 time
 
 ### Native Windows
 
-Use an MSYS2 UCRT64 shell because inherited DSG applications use POSIX interfaces. Install `mingw-w64-ucrt-x86_64-toolchain`, `mingw-w64-ucrt-x86_64-cmake`, `make`, and `python`, then run the same CMake commands below from that shell. WSL is the reference environment used for the release verification.
+Use an MSYS2 UCRT64 shell because inherited DSG applications use POSIX interfaces. Install `mingw-w64-ucrt-x86_64-toolchain`, `mingw-w64-ucrt-x86_64-cmake`, `make`, and `python`, then run the same CMake commands below from that shell. Use Linux or WSL for the formal runners that monitor Linux process resources.
 
 ## Build
 
@@ -132,69 +134,11 @@ The repository includes these comparison implementations:
 
 These dynamic adaptations are project additions; they are not native incremental capabilities of the published WinFilter method.
 
-## Dynamic update-then-query evaluation
+## Paper experiments
 
-The unified formal entry point is:
+The paper evaluates sequential insertion and range-filtered queries on DEEP-100K, SIFT-100K, and GIST-100K. It also studies attribute skew, SIFT scalability through one million vectors, list-to-DSG promotion, and sensitivity to the cell partition and promotion threshold.
 
-```bash
-set -a
-source configs/paper_deep100k.env.example
-set +a
-bash scripts/multi_attr/experiments/run_phase61_online_dynamic.sh
-```
-
-Copy the environment template and replace only its `/path/to/...` inputs and output directory. The runner refuses to overwrite an existing result root, validates inputs and split manifests, uses disjoint validation/test query partitions for recall-matched selection, runs each method, collects strict JSONL records, aggregates CSV summaries, and optionally renders plots.
-
-## Reproducing paper experiments
-
-The audited formal setup uses:
-
-- DEEP-100K: the first 100,000 96-dimensional float vectors from the DEEP descriptor benchmark associated with Babenko and Lempitsky, *Efficient Indexing of Billion-Scale Datasets of Deep Descriptors* (CVPR 2016, DOI `10.1109/CVPR.2016.226`). Obtain the dataset from its provider; redistribution is not included here.
-- 10,000 available query vectors, with 1,200 used by the workload: 200 validation and 1,000 test queries.
-- Three integer attributes: `a_0` is the primary attribute and `a_1,a_2` are secondary attributes.
-- Synthetic-attribute rule: `a_0 = label`; each secondary value is drawn independently and uniformly as an integer in `[0, N-1]` using Python `random.Random(seed)` and seed 2025.
-- Initial size 25,000; insertion batches of 5,000; final size 100,000; 15 insertion stages.
-- `S=4`, `min_cell_size=64`, `dsg_k=16`, `dsg_ef_construction=200`, `dsg_ef_max=500`, and `dsg_alpha=1.2`.
-- Range ratios 1%, 8%, and 64%; `query_k=10`.
-- Fixed budget: `search_ef=200`, `candidate_pool_size=100`.
-- Recall-matched mode: parameters selected on validation queries, frozen, then evaluated on disjoint test queries.
-- Cell-DSG, HNSW-PF, Primary-DSG, WinFilter-P1, WinFilter-P3, and WinFilter-P5.
-- Repeat seeds 2025 through 2029 in the recorded formal run.
-
-Prepare attributes and the deterministic initial/remaining split:
-
-```bash
-python3 scripts/multi_attr/generate_synthetic_attrs.py \
-  --N 100000 --attr-dim 3 --seed 2025 --value-max 99999 \
-  --output data/deep100k/attributes.bin
-
-build/apps/generate_dynamic_label_split \
-  -N 100000 -seed 2025 -initial_size 25000 \
-  -initial_labels_path data/deep100k/initial_labels.bin \
-  -remaining_labels_path data/deep100k/remaining_labels.bin \
-  -sidecar_path data/deep100k/split.json
-```
-
-Generate the exact reference predicates/ground truth with `generate_groundtruth_multi_attr --help`, then point `REFERENCE_RANGES_ROOT` at the resulting root. The formal runner regenerates the 1%/8%/64% predicates and refuses to proceed unless the first 1,000 test predicates exactly match those references. See the environment template for all audited parameters.
-
-Main outputs are written under the chosen result root:
-
-```text
-raw/                    strict per-repeat JSONL and collected checkpoint records
-tuning/                 selected recall-matched parameters and trial summaries
-aggregated/             median/IQR, quality, maintenance, resource, and strategy CSVs
-tables/                  compact table CSVs
-figures/                 optional generated plots
-run_config.json          immutable run configuration and input hashes
-workload/                generated ranges and online ground truth
-```
-
-Use the retained collector and aggregator directly when needed:
-
-```bash
-python3 scripts/multi_attr/experiments/collect_phase61_online_dynamic.py --help
-python3 analysis/phase61/aggregate_online_dynamic.py --help
-```
+The [EIECT 2026 experiment guide](docs/eiect-2026/README.md) maps Table I and Figure 2 to the inputs, configurations, runners, and surviving results. The archived summaries are available as [Table I CSV](docs/eiect-2026/table-1.csv) and [Figure 2 CSV](docs/eiect-2026/figure-2.csv).
 
 ## Output metrics
 
@@ -212,7 +156,7 @@ python3 analysis/phase61/aggregate_online_dynamic.py --help
 - Sequential insertion only; no deletion or concurrent update/query guarantee.
 - Fixed cell boundaries; no online split, merge, or repartitioning.
 - No cross-cell graph edges.
-- The formal evaluation is one controlled DEEP-100K workload and does not establish universal behavior.
+- The benchmark vectors are paired with synthetic attributes. QPS and resource-limit outcomes depend on the workload and machine.
 - WinFilter-style results describe this repository's adaptations, not native upstream dynamic support.
 - The smoke workflow checks compatibility, not research performance.
 
@@ -222,13 +166,9 @@ Cell-DSG builds on the MIT-licensed Rutgers Dynamic Segment Graph implementation
 
 ## Citation
 
-The source code and reproducibility artifact are publicly available at:
+Chengde Yang, Wenjian Xu, and Lei Zhang. [Efficient Indexing for Multi-Attribute Range-Filtered Approximate Nearest Neighbor Search](https://doi.org/10.1109/EIECT71327.2026.11771819). 2026 6th International Conference on Electronic Information Engineering and Computer Technology (EIECT), IEEE, pp. 1217–1220.
 
-https://github.com/x1a0Y4NGren/Cell-DSG
-
-The repository metadata identifies **Chengde Yang** as the software author.
-A formal paper citation will be added after publication. For reproducibility,
-please cite the release or exact commit used in an experiment.
+Use [CITATION.cff](CITATION.cff) or GitHub's **Cite this repository** menu to export the paper citation. When using the software, include the exact commit used for the experiment.
 
 ## License
 

@@ -98,7 +98,9 @@ def load_rows(paths: list[Path]) -> list[dict[str, object]]:
     return rows
 
 
-def select(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+def select(
+    rows: list[dict[str, object]], methods: tuple[str, ...] = METHODS
+) -> list[dict[str, object]]:
     grouped: dict[tuple, list[dict[str, object]]] = defaultdict(list)
     for row in rows:
         grouped[(row["method"], row["ratio"], row["ef"], row["pool"])].append(
@@ -126,7 +128,7 @@ def select(rows: list[dict[str, object]]) -> list[dict[str, object]]:
         candidates[(key[0], key[1])].append(candidate)
 
     selected = []
-    for method in METHODS:
+    for method in methods:
         for ratio in RATIOS:
             choices = candidates.get((method, ratio), [])
             if not choices:
@@ -160,7 +162,11 @@ def format_decimal(value: Decimal) -> str:
     return format(value, "f")
 
 
-def publish(paths: list[Path], output_dir: Path) -> None:
+def publish(
+    paths: list[Path],
+    output_dir: Path,
+    methods: tuple[str, ...] = METHODS,
+) -> None:
     if output_dir.exists():
         raise ValueError("output_dir exists; refusing overwrite")
     parent = output_dir.parent.resolve()
@@ -168,7 +174,7 @@ def publish(paths: list[Path], output_dir: Path) -> None:
     staging = Path(tempfile.mkdtemp(prefix=output_dir.name + ".tmp.", dir=parent))
     try:
         rows = load_rows(paths)
-        chosen = select(rows)
+        chosen = select(rows, methods)
         with (staging / "all_trials.csv").open(
             "w", newline="", encoding="utf-8"
         ) as handle:
@@ -256,9 +262,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input-csv", type=Path, nargs="+", required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
     args = parser.parse_args()
     try:
-        publish(args.input_csv, args.output_dir)
+        publish(args.input_csv, args.output_dir, tuple(args.methods))
     except (OSError, ValueError) as error:
         parser.error(str(error))
     return 0

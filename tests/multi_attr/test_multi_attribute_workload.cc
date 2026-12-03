@@ -220,6 +220,62 @@ int main() {
     }
     assert(seed_changed_a_bound);
 
+    const auto matched_ranges = multi_attr::GenerateMatchedSelectivityRanges(
+        range_attributes, 20, 0.08, 2025);
+    const auto repeated_matched_ranges =
+        multi_attr::GenerateMatchedSelectivityRanges(
+            range_attributes, 20, 0.08, 2025);
+    CheckRangesEqual(repeated_matched_ranges, matched_ranges);
+    assert(matched_ranges.size() == 20);
+    for (const auto &bounds : matched_ranges) {
+        assert(multi_attr::CountEligible(range_attributes, bounds) == 8);
+        for (std::uint32_t dimension = 1;
+             dimension < range_attributes.dim(); ++dimension) {
+            assert(bounds[dimension] != observed_domains[dimension]);
+        }
+    }
+    const auto other_matched_ranges =
+        multi_attr::GenerateMatchedSelectivityRanges(
+            range_attributes, 20, 0.08, 2026);
+    bool matched_seed_changed_a_bound = false;
+    for (std::size_t query = 0; query < matched_ranges.size(); ++query) {
+        matched_seed_changed_a_bound |=
+            matched_ranges[query] != other_matched_ranges[query];
+    }
+    assert(matched_seed_changed_a_bound);
+    ExpectRuntimeError([&] {
+        (void)multi_attr::GenerateMatchedSelectivityRanges(
+            range_attributes, 1, 0.0, 2025);
+    });
+    ExpectRuntimeError([&] {
+        (void)multi_attr::GenerateMatchedSelectivityRanges(
+            range_attributes, 1, 1.01, 2025);
+    });
+
+    std::vector<multi_attr::MultiAttributeBounds> frozen_primary_ranges;
+    for (std::int32_t query = 0; query < 20; ++query) {
+        frozen_primary_ranges.push_back(
+            {{query, 99 - query}, {0, 99}, {0, 99}});
+    }
+    const auto distribution_matched =
+        multi_attr::GenerateDistributionMatchedRanges(
+            range_attributes, frozen_primary_ranges, 0.08, 2025);
+    const auto repeated_distribution_matched =
+        multi_attr::GenerateDistributionMatchedRanges(
+            range_attributes, frozen_primary_ranges, 0.08, 2025);
+    CheckRangesEqual(repeated_distribution_matched, distribution_matched);
+    assert(distribution_matched.size() == frozen_primary_ranges.size());
+    for (std::size_t query = 0; query < distribution_matched.size(); ++query) {
+        assert(distribution_matched[query][0] == frozen_primary_ranges[query][0]);
+        assert(distribution_matched[query][1].first <=
+               distribution_matched[query][1].second);
+        assert(distribution_matched[query][2].first <=
+               distribution_matched[query][2].second);
+        const auto actual =
+            multi_attr::CountEligible(range_attributes, distribution_matched[query]);
+        assert(actual >= 7U && actual <= 9U);
+    }
+
     const auto fully_expanded_ranges =
         multi_attr::GenerateRanges(range_attributes, 1, 100, 0.000000001, 808);
     assert(fully_expanded_ranges.size() == 1);

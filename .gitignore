@@ -29,6 +29,10 @@ __pycache__/
 /results/
 /logs/
 /tmp/
+/downloads/
+/datasets/*/raw/
+/datasets/*/prepared/
+/datasets/*/pilot100k/
 *.dsg
 cell_*.dsg
 *.hnsw
@@ -38,6 +42,8 @@ cell_*.dsg
 *.jsonl
 *.log
 *.resource.txt
+/analysis/phase8/scalability_complexity_notes.md
+/results/phase8-step4-reviewer-experiments-001/
 
 # Local environment/config copies (the checked-in example remains tracked)
 *.env

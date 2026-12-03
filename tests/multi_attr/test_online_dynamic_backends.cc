@@ -51,6 +51,15 @@ void Exercise(multi_attr::OnlineBackendKind kind,
         &data, attrs, initial, remaining, Options(kind, scratch));
     assert(backend->indexedLabelCount() == 4U);
     assert(backend->initialBuildTimeMs() > 0.0);
+    const auto initial_diagnostics = backend->diagnostics();
+    if (kind == multi_attr::OnlineBackendKind::CellDsg) {
+        assert(initial_diagnostics.has_value());
+        assert(initial_diagnostics->indexed_label_count == 4U);
+        assert(initial_diagnostics->cell_occupancy.size() ==
+               initial_diagnostics->total_cells);
+    } else {
+        assert(!initial_diagnostics.has_value());
+    }
 
     const float query[2]{7.0F, 0.0F};
     const multi_attr::MultiAttributeBounds broad{
@@ -78,6 +87,13 @@ void Exercise(multi_attr::OnlineBackendKind kind,
     assert(after.labels.front() == 7);
     assert(after.candidate_count >= after.labels.size());
     assert(after.returned_after_filter == after.labels.size());
+    const auto final_diagnostics = backend->diagnostics();
+    if (kind == multi_attr::OnlineBackendKind::CellDsg) {
+        assert(final_diagnostics.has_value());
+        assert(final_diagnostics->indexed_label_count == 8U);
+    } else {
+        assert(!final_diagnostics.has_value());
+    }
 }
 
 }  // namespace

@@ -6,6 +6,15 @@
 
 namespace multi_attr {
 
+struct DistributionSummary {
+    double mean = 0.0;
+    double p50 = 0.0;
+    double p90 = 0.0;
+    double p99 = 0.0;
+};
+
+DistributionSummary SummarizeCounts(std::vector<std::size_t> values);
+
 struct OnlineCheckpoint {
     std::size_t batch_index = 0;
     std::size_t current_size = 0;
@@ -80,4 +89,3 @@ OnlineRankedResult MergeDeduplicateAndRerank(
     std::size_t topk);
 
 }  // namespace multi_attr
-

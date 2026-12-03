@@ -9,6 +9,7 @@
 #include "multi_attr/sha256.h"
 #include "reader.h"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <chrono>
@@ -38,10 +39,10 @@ using Bounds = multi_attr::MultiAttributeBounds;
 
 struct Config {
     std::string method, dataset, data, query, attrs, initial, remaining;
-    std::string split_sidecar, workload_dir, matched_params, output;
+    std::string split_sidecar, workload_dir, matched_params, output, git_commit;
     std::uint32_t n=0, attr_dim=0, query_num=0, test_count=0;
     std::uint32_t validation_count=0, query_k=0, seed=0;
-    std::uint32_t initial_size=0, batch_size=0, repeat=0;
+    std::uint32_t initial_size=0, batch_size=0, repeat=0, repeat_seed=0;
     std::uint32_t max_batches=0;
     std::uint32_t fixed_ef=0, fixed_pool=0, warmup_count=0;
     std::uint32_t segments=4, min_cell_size=64, dsg_k=16;
@@ -49,6 +50,8 @@ struct Config {
     std::uint32_t hnsw_m=16, hnsw_ef_construction=200;
     std::uint32_t winfilter_min_node_size=64;
     float dsg_alpha=1.2F;
+    std::optional<double> range_ratio_filter;
+    bool fixed_only=false;
 };
 
 struct Budget {
@@ -65,6 +68,8 @@ struct QueryAggregate {
     double new_hit_sum=0;
     std::size_t new_hit_count=0;
     double delta_scan_ms=0;
+    std::vector<std::size_t> candidate_counts;
+    std::vector<std::size_t> touched_cell_counts;
 };
 
 void Usage(const char *program) {
@@ -76,11 +81,13 @@ void Usage(const char *program) {
          " -workload_dir DIR -matched_params_path CSV -output_jsonl OUT"
          " -query_num Q -test_query_count T -validation_query_count V"
          " -query_k K -seed SEED -initial_size I -batch_size B -repeat R"
+         " -repeat_seed SEED -git_commit 40_HEX"
          " -fixed_search_ef EF -fixed_candidate_pool_size POOL"
          " -warmup_query_count W -segments_per_attr S -min_cell_size C"
          " -dsg_k K -dsg_ef_construction EFC -dsg_ef_max EFMAX"
          " -dsg_alpha A -hnsw_M M -hnsw_ef_construction EFC"
-         " -winfilter_min_node_size W [-max_batches COUNT]\n";
+         " -winfilter_min_node_size W [-max_batches COUNT]"
+         " [-range_ratio_filter 0.01|0.08|0.64] [-fixed_only 0|1]\n";
 }
 
 std::uint32_t U32(const std::string &text,const std::string &flag,
@@ -109,18 +116,19 @@ Config Parse(int argc,char **argv) {
       "-split_sidecar_path","-workload_dir","-matched_params_path",
       "-output_jsonl","-query_num","-test_query_count",
       "-validation_query_count","-query_k","-seed","-initial_size",
-      "-batch_size","-repeat","-fixed_search_ef",
+      "-batch_size","-repeat","-repeat_seed","-git_commit","-fixed_search_ef",
       "-fixed_candidate_pool_size","-warmup_query_count",
       "-segments_per_attr","-min_cell_size","-dsg_k",
       "-dsg_ef_construction","-dsg_ef_max","-dsg_alpha","-hnsw_M",
-      "-hnsw_ef_construction","-winfilter_min_node_size","-max_batches"};
+      "-hnsw_ef_construction","-winfilter_min_node_size","-max_batches",
+      "-range_ratio_filter","-fixed_only"};
     const std::unordered_set<std::string> required{
       "-method","-dataset","-N","-dataset_path","-query_path","-attrs_path",
       "-attr_dim","-initial_labels_path","-remaining_labels_path",
       "-split_sidecar_path","-workload_dir","-matched_params_path",
       "-output_jsonl","-query_num","-test_query_count",
       "-validation_query_count","-query_k","-seed","-initial_size",
-      "-batch_size","-repeat","-fixed_search_ef",
+      "-batch_size","-repeat","-repeat_seed","-git_commit","-fixed_search_ef",
       "-fixed_candidate_pool_size","-warmup_query_count",
       "-segments_per_attr","-min_cell_size","-dsg_k",
       "-dsg_ef_construction","-dsg_ef_max","-dsg_alpha","-hnsw_M",
@@ -154,6 +162,15 @@ Config Parse(int argc,char **argv) {
     c.initial_size=U32(s("-initial_size"),"-initial_size");
     c.batch_size=U32(s("-batch_size"),"-batch_size");
     c.repeat=U32(s("-repeat"),"-repeat");
+    c.repeat_seed=U32(s("-repeat_seed"),"-repeat_seed",false);
+    c.git_commit=s("-git_commit");
+    if(c.repeat_seed!=c.seed)
+        throw std::invalid_argument("-repeat_seed must equal -seed");
+    if(c.git_commit.size()!=40||!std::all_of(
+          c.git_commit.begin(),c.git_commit.end(),[](unsigned char value){
+              return (value>='0'&&value<='9')||(value>='a'&&value<='f');
+          }))
+        throw std::invalid_argument("invalid -git_commit");
     c.fixed_ef=U32(s("-fixed_search_ef"),"-fixed_search_ef");
     c.fixed_pool=U32(s("-fixed_candidate_pool_size"),
                      "-fixed_candidate_pool_size");
@@ -172,6 +189,20 @@ Config Parse(int argc,char **argv) {
                                   "-winfilter_min_node_size");
     if(seen.count("-max_batches"))
         c.max_batches=U32(s("-max_batches"),"-max_batches");
+    if(seen.count("-range_ratio_filter")){
+        std::size_t end=0;
+        const auto ratio=std::stod(s("-range_ratio_filter"),&end);
+        if(end!=s("-range_ratio_filter").size()||
+           (ratio!=0.01&&ratio!=0.08&&ratio!=0.64))
+            throw std::invalid_argument("invalid -range_ratio_filter");
+        c.range_ratio_filter=ratio;
+    }
+    if(seen.count("-fixed_only")){
+        const auto value=s("-fixed_only");
+        if(value!="0"&&value!="1")
+            throw std::invalid_argument("invalid -fixed_only");
+        c.fixed_only=value=="1";
+    }
     const std::unordered_set<std::string> methods{
       "cell","hnsw","primary","winfilter-p1","winfilter-p3","winfilter-p5"};
     if(!methods.count(c.method)||c.attr_dim<2||
@@ -235,6 +266,7 @@ std::map<double,std::vector<Bounds>> LoadRanges(const Config &c) {
     std::map<double,std::vector<Bounds>> result;
     const auto directory=fs::path(c.workload_dir)/"ranges";
     for(const auto ratio:{0.01,0.08,0.64}){
+        if(c.range_ratio_filter&&ratio!=*c.range_ratio_filter)continue;
         const auto name=multi_attr::BuildWorkloadFileName(
             ratio,c.query_k,c.query_num,c.n,c.attr_dim,
             multi_attr::WorkloadFileKind::Ranges);
@@ -307,6 +339,8 @@ void AddMetrics(QueryAggregate &a,
     a.incomplete+=complete.eligible_aware?0U:1U;
     a.legacy_incomplete+=complete.legacy_topk?0U:1U;
     a.candidates+=result.candidate_count;
+    a.candidate_counts.push_back(result.candidate_count);
+    a.touched_cell_counts.push_back(result.touched_cells);
     a.returned+=result.labels.size();
     a.visible+=freshness.visible_data_ratio;
     a.freshness_loss+=freshness.freshness_loss;
@@ -325,7 +359,9 @@ void JsonNumber(std::ostream&out,double value) {
 void EmitBuild(std::ostream&out,const Config&c,double build_ms,
                std::uintmax_t bytes) {
     out<<"{\"record_type\":\"build\",\"method\":\""<<c.method
-       <<"\",\"repeat\":"<<c.repeat<<",\"initial_size\":"<<c.initial_size
+       <<"\",\"repeat\":"<<c.repeat<<",\"repeat_seed\":"<<c.repeat_seed
+       <<",\"git_commit\":\""<<c.git_commit
+       <<"\",\"initial_size\":"<<c.initial_size
        <<",\"build_time_ms\":";JsonNumber(out,build_ms);
     out<<",\"initial_index_size_bytes\":"<<bytes<<"}\n";
 }
@@ -336,7 +372,9 @@ void EmitMaintenance(std::ostream&out,const Config&c,std::size_t batch,
                      double total_ms,std::size_t transitions,
                      std::size_t delta_size,std::size_t rebuild_count) {
     out<<"{\"record_type\":\"maintenance\",\"method\":\""<<c.method
-       <<"\",\"repeat\":"<<c.repeat<<",\"batch_index\":"<<batch
+       <<"\",\"repeat\":"<<c.repeat<<",\"repeat_seed\":"<<c.repeat_seed
+       <<",\"git_commit\":\""<<c.git_commit
+       <<"\",\"batch_index\":"<<batch
        <<",\"current_size\":"<<current<<",\"inserted_count\":"<<inserted
        <<",\"rebuilt\":"<<(rebuilt?"true":"false")
        <<",\"insert_time_ms\":";JsonNumber(out,insert_ms);
@@ -348,14 +386,58 @@ void EmitMaintenance(std::ostream&out,const Config&c,std::size_t batch,
        <<",\"rebuild_count\":"<<rebuild_count<<"}\n";
 }
 
+void EmitCellDiagnostics(
+    std::ostream &out, const Config &c, std::size_t batch,
+    std::size_t current, const multi_attr::OnlineBackendDiagnostics &diagnostics) {
+    if (diagnostics.indexed_label_count != current) {
+        throw std::runtime_error("Cell diagnostic indexed count mismatch");
+    }
+    out<<"{\"record_type\":\"cell_diagnostics\",\"method\":\""<<c.method
+       <<"\",\"repeat\":"<<c.repeat<<",\"repeat_seed\":"<<c.repeat_seed
+       <<",\"git_commit\":\""<<c.git_commit
+       <<"\",\"batch_index\":"<<batch
+       <<",\"current_size\":"<<current
+       <<",\"total_cells\":"<<diagnostics.total_cells
+       <<",\"non_empty_cells\":"<<diagnostics.non_empty_cells
+       <<",\"dsg_cells\":"<<diagnostics.dsg_cells
+       <<",\"exact_list_cells\":"<<diagnostics.exact_list_cells
+       <<",\"average_cell_size\":";
+    JsonNumber(out,diagnostics.average_cell_size);
+    out<<",\"minimum_cell_size\":"<<diagnostics.minimum_cell_size
+       <<",\"maximum_cell_size\":"<<diagnostics.maximum_cell_size
+       <<",\"cell_size_p50\":";
+    JsonNumber(out,diagnostics.cell_size_p50);
+    out<<",\"cell_size_p90\":";
+    JsonNumber(out,diagnostics.cell_size_p90);
+    out<<",\"cell_size_p99\":";
+    JsonNumber(out,diagnostics.cell_size_p99);
+    out<<",\"brute_to_dsg_transition_count\":"
+       <<diagnostics.brute_to_dsg_transition_count
+       <<",\"index_size_bytes\":"<<diagnostics.index_size_bytes
+       <<",\"indexed_label_count\":"<<diagnostics.indexed_label_count
+       <<",\"cell_occupancy\":[";
+    for(std::size_t index=0;index<diagnostics.cell_occupancy.size();++index){
+        if(index)out<<",";
+        const auto &cell=diagnostics.cell_occupancy[index];
+        out<<"{\"cell_id\":"<<cell.cell_id
+           <<",\"cell_size\":"<<cell.cell_size
+           <<",\"representation\":\""<<cell.representation<<"\"}";
+    }
+    out<<"]}\n";
+}
+
 void EmitQuery(std::ostream&out,const Config&c,std::size_t batch,
                std::size_t current,std::size_t snapshot,double ratio,
                const std::string&budget_mode,const Budget&budget,
                const std::string&query_mode,const QueryAggregate&a) {
     if(a.queries==0||a.time_ms<=0)throw std::runtime_error("empty query aggregate");
     const auto divisor=static_cast<double>(a.queries);
+    const auto candidate_distribution=
+        multi_attr::SummarizeCounts(a.candidate_counts);
     out<<"{\"record_type\":\"query\",\"method\":\""<<c.method
-       <<"\",\"repeat\":"<<c.repeat<<",\"batch_index\":"<<batch
+       <<"\",\"repeat\":"<<c.repeat<<",\"repeat_seed\":"<<c.repeat_seed
+       <<",\"git_commit\":\""<<c.git_commit
+       <<"\",\"batch_index\":"<<batch
        <<",\"current_size\":"<<current<<",\"last_rebuilt_size\":"<<snapshot
        <<",\"range_ratio\":";JsonNumber(out,ratio);
     out<<",\"budget_mode\":\""<<budget_mode<<"\",\"query_mode\":\""
@@ -374,6 +456,21 @@ void EmitQuery(std::ostream&out,const Config&c,std::size_t batch,
     out<<",\"incomplete_query_count\":"<<a.incomplete
        <<",\"legacy_incomplete_query_count\":"<<a.legacy_incomplete
        <<",\"avg_candidate_count\":";JsonNumber(out,a.candidates/divisor);
+    out<<",\"avg_candidates\":";JsonNumber(out,candidate_distribution.mean);
+    out<<",\"candidates_p50\":";JsonNumber(out,candidate_distribution.p50);
+    out<<",\"candidates_p90\":";JsonNumber(out,candidate_distribution.p90);
+    out<<",\"avg_touched_cells\":";
+    if(c.method=="cell"){
+        const auto touched_distribution=
+            multi_attr::SummarizeCounts(a.touched_cell_counts);
+        JsonNumber(out,touched_distribution.mean);
+        out<<",\"touched_cells_p50\":";
+        JsonNumber(out,touched_distribution.p50);
+        out<<",\"touched_cells_p90\":";
+        JsonNumber(out,touched_distribution.p90);
+    }else{
+        out<<"null,\"touched_cells_p50\":null,\"touched_cells_p90\":null";
+    }
     out<<",\"avg_returned_count\":";JsonNumber(out,a.returned/divisor);
     out<<",\"visible_data_ratio\":";JsonNumber(out,a.visible/divisor);
     out<<",\"freshness_loss\":";JsonNumber(out,a.freshness_loss/divisor);
@@ -424,7 +521,7 @@ void Run(const Config&c) {
     const auto groundtruth=multi_attr::LoadOnlineGroundTruth(
         (fs::path(c.workload_dir)/"online_groundtruth.odgt").string());
     const auto gt=IndexGroundTruth(groundtruth);
-    const auto matched=LoadMatched(c);
+    const auto matched=c.fixed_only?std::map<double,Budget>{}:LoadMatched(c);
 
     const fs::path final=fs::absolute(c.output);
     fs::create_directories(final.parent_path());
@@ -458,6 +555,11 @@ void Run(const Config&c) {
             &data,attributes,split.initial_labels,split.remaining_labels,options);
         EmitBuild(out,c,incremental->initialBuildTimeMs(),
                   incremental->initialIndexSizeBytes());
+        if(c.method=="cell"){
+            const auto diagnostics=incremental->diagnostics();
+            if(!diagnostics)throw std::runtime_error("Cell diagnostics missing");
+            EmitCellDiagnostics(out,c,0U,c.initial_size,*diagnostics);
+        }
     }else{
         multi_attr::OnlineWinFilterOptions options;
         options.rebuild_period=c.method=="winfilter-p1"?1U:
@@ -478,20 +580,22 @@ void Run(const Config&c) {
         winfilter->snapshotLabelCount():current_size;
       const auto snapshot_labels=winfilter?
         ToInt(winfilter->snapshotLabels()):ToInt(active);
-      for(const auto ratio:{0.01,0.08,0.64}){
-        std::array<std::pair<std::string,Budget>,2> budgets{{
-          {"fixed",{c.fixed_ef,c.fixed_pool,true}},
-          {"recall_matched",matched.at(ratio)}}};
-        if(c.repeat%2U==0U)std::swap(budgets[0],budgets[1]);
+      for(const auto &[ratio,ratio_ranges]:ranges){
+        std::vector<std::pair<std::string,Budget>> budgets{
+          {"fixed",{c.fixed_ef,c.fixed_pool,true}}};
+        if(!c.fixed_only)budgets.push_back(
+          {"recall_matched",matched.at(ratio)});
+        if(budgets.size()==2U&&c.repeat%2U==0U)
+            std::swap(budgets[0],budgets[1]);
         for(const auto &[budget_name,budget]:budgets){
           const multi_attr::OnlineSearchParameters parameters{
               c.query_k,budget.pool,budget.ef};
           for(std::uint32_t warm=0;warm<c.warmup_count;++warm){
             const auto q=c.test_count+warm;
             if(incremental)(void)incremental->search(
-                queries[q],ranges.at(ratio)[q],parameters);
+                queries[q],ratio_ranges[q],parameters);
             else (void)winfilter->search(
-                queries[q],ranges.at(ratio)[q],parameters);
+                queries[q],ratio_ranges[q],parameters);
           }
           QueryAggregate current,stale,delta;
           for(std::uint32_t q=0;q<c.test_count;++q){
@@ -502,16 +606,17 @@ void Run(const Config&c) {
             if(incremental){
                 const auto begin=Clock::now();
                 const auto result=incremental->search(
-                    queries[q],ranges.at(ratio)[q],parameters);
+                    queries[q],ratio_ranges[q],parameters);
+                const auto end=Clock::now();
                 const auto elapsed=std::chrono::duration<double,std::milli>(
-                    Clock::now()-begin).count();
+                    end-begin).count();
                 AddMetrics(current,result,elapsed,*current_record,
                            *snapshot_record,result.labels,snapshot_labels,
                            snapshot_size,
                            current_size,c.query_k,0U,0.0);
             }else{
                 const auto result=winfilter->search(
-                    queries[q],ranges.at(ratio)[q],parameters);
+                    queries[q],ratio_ranges[q],parameters);
                 AddMetrics(stale,result.stale,result.stale_query_time_ms,
                            *current_record,*snapshot_record,
                            result.stale.labels,snapshot_labels,
@@ -549,6 +654,13 @@ void Run(const Config&c) {
               result.inserted_count,false,result.maintenance_time_ms,0.0,0.0,
               result.maintenance_time_ms,result.brute_to_dsg_transitions,
               0U,0U);
+            if(c.method=="cell"){
+                const auto diagnostics=incremental->diagnostics();
+                if(!diagnostics)
+                    throw std::runtime_error("Cell diagnostics missing");
+                EmitCellDiagnostics(
+                    out,c,batch_index,current_size,*diagnostics);
+            }
         }else{
             const auto result=winfilter->appendBatch(batches[index],batch_index);
             EmitMaintenance(out,c,batch_index,current_size,
@@ -569,6 +681,8 @@ void Run(const Config&c) {
     fs::rename(temporary,final);
     std::ofstream manifest(final.string()+".manifest.json");
     manifest<<"{\n  \"method\": \""<<c.method<<"\",\n  \"repeat\": "<<c.repeat
+      <<",\n  \"repeat_seed\": "<<c.repeat_seed
+      <<",\n  \"git_commit\": \""<<c.git_commit<<"\""
       <<",\n  \"output_sha256\": \""<<multi_attr::Sha256File(final.string())
       <<"\",\n  \"dataset_sha256\": \""<<multi_attr::Sha256File(c.data)
       <<"\",\n  \"query_sha256\": \""<<multi_attr::Sha256File(c.query)

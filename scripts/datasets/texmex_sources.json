@@ -1,0 +1,40 @@
+{
+  "format_version": 1,
+  "catalog_name": "TEXMEX ANN benchmark source catalogue",
+  "datasets": {
+    "sift1m": {
+      "url": "ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz",
+      "archive_name": "sift.tar.gz",
+      "base_member": "sift/sift_base.fvecs",
+      "query_member": "sift/sift_query.fvecs",
+      "learn_member": "sift/sift_learn.fvecs",
+      "groundtruth_member": "sift/sift_groundtruth.ivecs",
+      "base_count": 1000000,
+      "query_count": 10000,
+      "dimension": 128,
+      "distance": "squared_l2",
+      "official_md5": "b23d1b3b2ee8469d819b61ca900ef0ed",
+      "official_md5_url": "ftp://ftp.irisa.fr/local/texmex/corpus/MD5SUM",
+      "count_note": "Expected benchmark metadata only; verify every count and dimension from the downloaded records before use.",
+      "citation": "Herve Jegou, Matthijs Douze, and Cordelia Schmid. Product Quantization for Nearest Neighbor Search. IEEE TPAMI, 2011.",
+      "redistribution_notice": "Upstream does not publish an explicit redistribution licence with the archive. Raw data is not redistributed by Cell-DSG; users obtain it from the source provider."
+    },
+    "gist1m": {
+      "url": "ftp://ftp.irisa.fr/local/texmex/corpus/gist.tar.gz",
+      "archive_name": "gist.tar.gz",
+      "base_member": "gist/gist_base.fvecs",
+      "query_member": "gist/gist_query.fvecs",
+      "learn_member": "gist/gist_learn.fvecs",
+      "groundtruth_member": "gist/gist_groundtruth.ivecs",
+      "base_count": 1000000,
+      "query_count": 1000,
+      "dimension": 960,
+      "distance": "squared_l2",
+      "official_md5": "31185e0f00854f74d27e8ad8d52628a9",
+      "official_md5_url": "ftp://ftp.irisa.fr/local/texmex/corpus/MD5SUM",
+      "count_note": "Expected benchmark metadata only; verify every count and dimension from the downloaded records before use.",
+      "citation": "Herve Jegou, Matthijs Douze, and Cordelia Schmid. Product Quantization for Nearest Neighbor Search. IEEE TPAMI, 2011.",
+      "redistribution_notice": "Upstream does not publish an explicit redistribution licence with the archive. Raw data is not redistributed by Cell-DSG; users obtain it from the source provider."
+    }
+  }
+}

@@ -28,6 +28,10 @@ OnlineQuerySplit BuildOnlineQuerySplit(std::uint32_t available_queries,
                                        std::uint32_t test_count,
                                        std::uint32_t validation_count);
 
+std::vector<std::uint32_t> OnlineQueryIds(
+    const OnlineQuerySplit &split,
+    OnlineQueryPartition partition);
+
 struct OnlineExactSearchResult {
     std::vector<int> labels;
     std::vector<float> distances;
